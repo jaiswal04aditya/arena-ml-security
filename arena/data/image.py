@@ -80,9 +80,17 @@ def _load_real_images(name: str, cache_dir: str) -> tuple:
         f = lambda d: d.data.numpy()[:, None].astype(np.float32) / 255.0  # noqa: E731
         return f(tr), tr.targets.numpy(), f(te), te.targets.numpy(), None, None, None, list(tr.classes)
     if name == "cifar10":
-        tr = datasets.CIFAR10(cache_dir, train=True, download=True)
-        te = datasets.CIFAR10(cache_dir, train=False, download=True)
         f = lambda a: a.transpose(0, 3, 1, 2).astype(np.float32) / 255.0  # noqa: E731
+        try:
+            tr = datasets.CIFAR10(cache_dir, train=True, download=True)
+            te = datasets.CIFAR10(cache_dir, train=False, download=True)
+            Xtr, ytr, Xte, yte = tr.data, np.asarray(tr.targets), te.data, np.asarray(te.targets)
+        except Exception:  # same data from the Hugging Face mirror when the Toronto host is down
+            from datasets import load_dataset as hf_load
+
+            hf = hf_load("uoft-cs/cifar10", cache_dir=f"{cache_dir}/hf")
+            arr = lambda sp: np.stack([np.asarray(im) for im in hf[sp]["img"]])  # noqa: E731
+            Xtr, ytr, Xte, yte = arr("train"), np.asarray(hf["train"]["label"]), arr("test"), np.asarray(hf["test"]["label"])
         d = Path(cache_dir) / "cifar10_1"
         d.mkdir(parents=True, exist_ok=True)
         for part in ("data", "labels"):
@@ -93,8 +101,8 @@ def _load_real_images(name: str, cache_dir: str) -> tuple:
                 urllib.request.urlretrieve(_CIFAR101_URL.format(part), fp)
         X_s = f(np.load(d / "cifar10.1_v6_data.npy"))
         y_s = np.load(d / "cifar10.1_v6_labels.npy").astype(int)
-        return (f(tr.data), np.asarray(tr.targets), f(te.data), np.asarray(te.targets),
-                X_s, y_s, "cifar10.1_v6", list(tr.classes))
+        classes = ["airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck"]
+        return f(Xtr), ytr, f(Xte), yte, X_s, y_s, "cifar10.1_v6", classes
     if name == "gtsrb":
         tf = transforms.Compose([transforms.Resize((32, 32)), transforms.ToTensor()])
         tr = datasets.GTSRB(cache_dir, split="train", download=True, transform=tf)

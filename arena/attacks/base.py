@@ -52,6 +52,8 @@ class AttackResult:
     X_adv: Any | None = None
     y_eval: np.ndarray | None = None
     details: dict[str, Any] = field(default_factory=dict)
+    # 1 = attack flipped this initially-correct sample (enables sample-level bootstrap CIs)
+    per_sample_success: np.ndarray | None = None
 
     @property
     def is_applicable(self) -> bool:

@@ -222,10 +222,11 @@ def _make_bank_marketing_synthetic(
 # * adult (OpenML "adult" v2): drop `fnlwgt` (census sampling weight, not a person attribute) and
 #   `education` (duplicate of `education-num`). Immutable: age, race, sex, native-country.
 #   No natural shifted test set -> distribution shift is logged "not applicable".
-# * credit_fraud (OpenML 1597, ULB credit-card fraud, 2 days of transactions): day-1 rows form the
-#   train/test pool, day-2 rows the REAL temporal-shift set. The majority class is undersampled to
+# * credit_fraud (OpenML 1597, ULB credit-card fraud, 2 days of transactions, rows in time order;
+#   the mirror omits `Time`): first-half rows form the train/test pool, second-half rows the REAL
+#   temporal-shift set. The majority class is undersampled to
 #   a 2% fraud rate (natural rate 0.17%) so CPU-sized test sets hold enough positives for a stable
-#   macro-F1; the ratio is recorded in metadata. Immutable: Time.
+#   macro-F1; the ratio is recorded in metadata. No immutable features (PCA components + Amount).
 # * bank_marketing (OpenML 1461, rows ordered May-2008..Nov-2010): first 80% of rows form the
 #   train/test pool, last 20% the REAL temporal-shift set. `duration` is dropped (known target
 #   leak: it is only known after the call). Immutable: age, day, month, pdays, previous, poutcome.
@@ -233,7 +234,7 @@ _REAL_TABULAR: dict[str, dict] = {
     "adult": {"openml": {"name": "adult", "version": 2}, "drop": ["fnlwgt", "education"],
               "immutable": ["age", "race", "sex", "native-country"], "positive": ">50K",
               "class_names": ["<=50K", ">50K"]},
-    "credit_fraud": {"openml": {"data_id": 1597}, "drop": [], "immutable": ["Time"],
+    "credit_fraud": {"openml": {"data_id": 1597}, "drop": ["Time"], "immutable": [],
                      "positive": "1", "class_names": ["legit", "fraud"], "fraud_rate": 0.02},
     "bank_marketing": {"openml": {"data_id": 1461}, "drop": ["V12"],
                        "rename": {"V1": "age", "V2": "job", "V3": "marital", "V4": "education",
@@ -314,8 +315,8 @@ def _load_real_tabular(name: str, config: DataConfig) -> dict:
     shift_mask = np.zeros(len(df), dtype=bool)
     shift_name = None
     if name == "credit_fraud":
-        shift_mask = df["Time"].to_numpy(dtype=float) >= 86400.0
-        shift_name = "credit_fraud_day2_temporal"
+        shift_mask[len(df) // 2:] = True
+        shift_name = "credit_fraud_chronological_2nd_half"
     elif name == "bank_marketing":
         shift_mask[int(0.8 * len(df)):] = True
         shift_name = "bank_chronological_last20pct"

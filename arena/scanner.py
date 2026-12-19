@@ -39,6 +39,7 @@ def evaluate_attack_portfolio(
     impact_weight: float = 0.7,
     exploitability_weight: float = 0.3,
     model_config: Any = None,
+    n_samples: int = 60,
 ) -> list[dict[str, Any]]:
     """Run all configured threats and return standardized finding dicts with severity scores."""
     names = attacks or default_attacks_for_modality(dataset.modality.value)
@@ -94,6 +95,7 @@ def evaluate_attack_portfolio(
                 max_queries=max_queries,
                 steps=6,
                 seed=seed,
+                n_samples=n_samples,
                 extra={"device": device, "model_config": model_config} if model_config is not None else {"device": device},
             )
             res = atk.run(target, dataset, budget)
@@ -121,6 +123,8 @@ def evaluate_attack_portfolio(
                     "c_score": sev.c_score,
                     "v_score": sev.v_score,
                     "details": res.details,
+                    "per_sample_success": None if res.per_sample_success is None
+                    else res.per_sample_success.tolist(),
                 }
             )
     return findings

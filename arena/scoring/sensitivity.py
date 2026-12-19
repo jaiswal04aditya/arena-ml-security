@@ -105,3 +105,51 @@ def bootstrap_ci(
         "unit": unit,
         "confidence": confidence,
     }
+
+
+def hierarchical_bootstrap(
+    groups: dict[str, list[np.ndarray]],
+    statistic: Any,
+    *,
+    n_boot: int = 2000,
+    confidence: float = 0.95,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Two-level bootstrap (Saravanan et al., 2020): resample seeds, then samples within each seed.
+
+    `groups` maps a condition name to its per-seed arrays of per-sample values (e.g. 0/1 attack
+    success). `statistic(means)` receives {condition: mean over resampled seeds of resampled
+    sample means} and returns a float effect. Paired conditions (same samples) should be passed
+    as ONE condition of stacked rows -- shape (n_samples, k) -- so pairing is preserved.
+    Bootstrap unit: seeds (outer) then samples (inner); reported in the result.
+    """
+    rng = np.random.default_rng(seed)
+
+    def _draw(per_seed: list[np.ndarray]) -> np.ndarray:
+        picks = rng.integers(0, len(per_seed), size=len(per_seed))
+        vals = []
+        for i in picks:
+            a = np.asarray(per_seed[i], dtype=np.float64)
+            vals.append(a[rng.integers(0, len(a), size=len(a))].mean(axis=0) if len(a) else np.nan)
+        return np.nanmean(np.stack(vals), axis=0)
+
+    point = float(statistic({k: np.nanmean([np.asarray(a, float).mean(axis=0) for a in v], axis=0)
+                             for k, v in groups.items()}))
+    boots = np.array([statistic({k: _draw(v) for k, v in groups.items()}) for _ in range(n_boot)], float)
+    boots = boots[np.isfinite(boots)]
+    alpha = (1.0 - confidence) / 2.0
+    lo, hi = (np.quantile(boots, [alpha, 1 - alpha]) if len(boots) else (np.nan, np.nan))
+    return {"estimate": round(point, 4), "ci_low": round(float(lo), 4), "ci_high": round(float(hi), 4),
+            "n_boot": int(len(boots)), "unit": "seeds>samples", "confidence": confidence}
+
+
+def verdict(ci: dict[str, Any], threshold: float, direction: str = ">") -> str:
+    """ACCEPT if the whole CI lies on the hypothesised side of `threshold`, REJECT if it lies
+    wholly on the other side, else INCONCLUSIVE (pre-registered decision rule)."""
+    lo, hi = ci["ci_low"], ci["ci_high"]
+    if not (np.isfinite(lo) and np.isfinite(hi)):
+        return "INCONCLUSIVE"
+    above, below = lo > threshold, hi < threshold
+    if direction == ">":
+        return "ACCEPT" if above else "REJECT" if below else "INCONCLUSIVE"
+    return "ACCEPT" if below else "REJECT" if above else "INCONCLUSIVE"

@@ -366,18 +366,21 @@ def cmd_dashboard() -> None:
 @app.command("reproduce")
 def cmd_reproduce(
     paper: bool = typer.Option(True, "--paper", help="Run the cross-modality experiment matrix & analysis notebook."),
-    fast: bool = typer.Option(True, "--fast/--full", help="Use fast laptop settings (default) or full paper protocol."),
+    fast: bool = typer.Option(True, "--fast/--full", help="Fast CPU settings (default) or full paper protocol."),
+    out_dir: Path = typer.Option(Path("outputs/paper"), "--out", help="Output directory."),
+    seeds: list[int] = typer.Option([0, 1, 2], "--seed", help="Run seeds (repeat the flag)."),
+    only: list[str] = typer.Option([], "--only", help="Restrict to these datasets (repeatable)."),
 ) -> None:
-    """One-command reproduction of baselines, attacks, defences, H1-H6 tests, CSV/LaTeX tables & report."""
+    """Reproduce the paper: real-data baselines, threat matrix, H1-H6 with hierarchical-bootstrap CIs.
+
+    Uses REAL datasets only (downloaded once to data_cache/); an unavailable dataset is listed under
+    "skipped" in hypotheses.json, never replaced by synthetic data. Writes results_summary.csv/.tex,
+    findings.csv, runs.csv, bandit_benchmark.csv, hypotheses.json and arena_analysis.ipynb.
+    """
     _print_banner()
-    script = Path(__file__).resolve().parent.parent / "scripts" / "run_experiments.py"
-    if not script.exists():
-        console.print(f"[red]Missing experiment script:[/red] {script}")
-        raise typer.Exit(code=1)
-    cmd = [sys.executable, str(script), "--mode", "fast" if fast else "full"]
-    res = subprocess.run(cmd, check=False)
-    if res.returncode != 0:
-        raise typer.Exit(code=res.returncode)
+    from arena.experiments import run_paper
+
+    run_paper(mode="fast" if fast else "full", out_dir=out_dir, seeds=list(seeds), only=list(only) or None)
 
 
 @app.command("show-results")

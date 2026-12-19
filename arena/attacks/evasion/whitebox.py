@@ -91,6 +91,7 @@ def _eval_evasion(
         X_adv=X_adv,
         y_eval=y_sub,
         details=details,
+        per_sample_success=(adv_preds[correct_mask] != y_sub[correct_mask]).astype(np.int8),
     )
 
 

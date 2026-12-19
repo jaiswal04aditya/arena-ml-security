@@ -16,6 +16,8 @@ from arena.models import train_model
 
 
 def _infer_model_config(target: Target) -> ModelConfig:
+    if "model_config" in target.metadata:  # victim's own schedule, incl. in-loop AT (adv_eps)
+        return ModelConfig(**target.metadata["model_config"])
     mname = str(target.metadata.get("model_name", "")).lower()
     if not mname:
         if target.modality == Modality.TABULAR:
@@ -134,7 +136,18 @@ class LabelFlipPoisonAttack(Attack):
         # Retrain a fresh copy on poisoned labels (optional defence hook stored in extra)
         model_cfg = budget.extra.get("model_config") or _infer_model_config(target)
         device = str(budget.extra.get("device", "cpu"))
+        X_p_full = dataset.X_train
         poisoned_target = train_model(dataset, model_cfg, seed=budget.seed, device=device, y_override=y_p)
+        defences = budget.extra.get("defences", target.metadata.get("defence_stack", []))
+        if defences:
+            # The victim's defence pipeline is re-run on the POISONED training set, so
+            # poisoning defences (filters) and evasion defences (AT) are actually exercised.
+            from arena.defences import compose_defences
+
+            poisoned_target = compose_defences(
+                defences, poisoned_target, dataset, seed=budget.seed, device=device,
+                X_train_override=X_p_full, y_train_override=y_p,
+            )
         p_preds = poisoned_target.predict(dataset.X_test)
         p_m = compute_metrics(dataset.y_test, p_preds, dataset.primary_metric)["primary"]
         asr = float(max(0.0, (clean_m - p_m) / max(clean_m, 1e-12)))
@@ -202,9 +215,20 @@ class BackdoorPoisonAttack(Attack):
 
         model_cfg = budget.extra.get("model_config") or _infer_model_config(target)
         device = str(budget.extra.get("device", "cpu"))
+        X_p_full = X_p
         poisoned_target = train_model(
             dataset, model_cfg, seed=budget.seed, device=device, X_override=X_p, y_override=y_p
         )
+        defences = budget.extra.get("defences", target.metadata.get("defence_stack", []))
+        if defences:
+            # The victim's defence pipeline is re-run on the POISONED training set, so
+            # poisoning defences (filters) and evasion defences (AT) are actually exercised.
+            from arena.defences import compose_defences
+
+            poisoned_target = compose_defences(
+                defences, poisoned_target, dataset, seed=budget.seed, device=device,
+                X_train_override=X_p_full, y_train_override=y_p,
+            )
         # Clean metric on poisoned model
         p_clean_preds = poisoned_target.predict(dataset.X_test)
         p_clean_m = compute_metrics(dataset.y_test, p_clean_preds, dataset.primary_metric)["primary"]
