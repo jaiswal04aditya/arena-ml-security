@@ -48,6 +48,7 @@ attacks = [
 ]
 tracking = [
     "mlflow==2.19.0",
+    "codecarbon==2.8.3",
 ]
 dashboard = [
     "streamlit==1.41.1",
