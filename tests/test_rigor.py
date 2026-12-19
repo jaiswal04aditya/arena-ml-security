@@ -94,3 +94,15 @@ def test_every_defence_applies_to_torch_image_model(image_setup, name) -> None:
     ds, target = image_setup
     d = compose_defences([name], target, ds, seed=0)
     assert d.predict_proba(ds.X_test[:4]).shape == (4, ds.num_classes)
+
+
+def test_balanced_multiclass_is_not_flagged_imbalanced() -> None:
+    from arena.data.base import DatasetBundle
+    from arena.core.target import InputConstraints, Modality
+
+    y = np.repeat(np.arange(10), [98, 102, 100, 99, 101, 100, 100, 100, 100, 100])
+    b = DatasetBundle("x", Modality.IMAGE, np.zeros((len(y), 1)), y, np.zeros((5, 1)), y[:5], 10, InputConstraints())
+    assert b.primary_metric == "accuracy" and not b.is_imbalanced
+    y2 = np.r_[np.zeros(950, int), np.ones(50, int)]
+    b2 = DatasetBundle("y", Modality.TABULAR, np.zeros((1000, 1)), y2, np.zeros((5, 1)), y2[:5], 2, InputConstraints())
+    assert b2.primary_metric == "macro_f1"

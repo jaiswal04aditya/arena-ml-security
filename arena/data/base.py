@@ -46,11 +46,11 @@ class DatasetBundle:
             self.y_shift = np.asarray(self.y_shift, dtype=int)
         if not self.class_names:
             self.class_names = [f"class_{i}" for i in range(self.num_classes)]
-        # Auto-detect severe class imbalance (< 10% minority share)
+        # Auto-detect severe class imbalance: largest/smallest class ratio > 5. (A "minority share
+        # < 10%" rule wrongly flags balanced 10-class data such as CIFAR-10, where every class is ~10%.)
         if len(self.y_train) > 0:
             _, counts = np.unique(self.y_train, return_counts=True)
-            minority_ratio = float(np.min(counts) / np.sum(counts))
-            if minority_ratio < 0.10:
+            if len(counts) > 1 and float(np.max(counts) / np.min(counts)) > 5.0:
                 self.is_imbalanced = True
                 self.primary_metric = "macro_f1"
 
