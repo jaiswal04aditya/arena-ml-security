@@ -57,9 +57,10 @@ with tab_live:
 
     if st.button("Break this model live", type="primary"):
         device = detect_device("auto")
-        status = st.status("Running live ARENA evaluation...", expanded=True)
+        # Live bandit chart first, so the audience watches arm choices update at the top.
         chart_slot = st.empty()
         table_slot = st.empty()
+        status = st.status("Running live ARENA evaluation...", expanded=True)
 
         with status:
             if uploaded_model is not None and uploaded_csv is not None:
@@ -127,17 +128,20 @@ with tab_live:
             st.write("Running 3-round Adaptive Self-Play...")
             sp_out = run_selfplay_arena(target, dataset, rounds=3, epsilon=eps, seed=42, device=device)
             df_sp = pd.DataFrame(sp_out["records"])
+            df_sp["attacker"] = df_sp["adaptive"].map({False: "naive attack", True: "adaptive attack (BPDA)"})
             fig_sp = px.line(
                 df_sp,
                 x="round_num",
                 y="severity_score",
-                color="adaptive",
+                color="attacker",
                 markers=True,
                 hover_data=["defence_name", "attack_name"],
                 title="Self-Play Arena: Severity Across Rounds",
             )
             fig_sp.update_yaxes(range=[0, 10.5])
             st.plotly_chart(fig_sp, use_container_width=True)
+            st.dataframe(df_sp[["round_num", "defence_name", "attack_name", "attacker", "robust_metric",
+                                "severity_score", "severity_band"]], use_container_width=True)
             status.update(label="ARENA live run complete", state="complete")
 
 with tab_results:

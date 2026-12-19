@@ -68,4 +68,5 @@ def test_ucb_identifies_best_arm_faster_than_round_robin(monkeypatch) -> None:
 
 def test_default_arm_grid() -> None:
     assert len(default_arms_for_modality("image")) == 14
+    assert max(a.epsilon for a in default_arms_for_modality("image") if a.attack_name != "corruption_suite") <= 16 / 255 + 1e-9
     assert {a.attack_name for a in default_arms_for_modality("text")} >= {"textfooler", "deepwordbug"}

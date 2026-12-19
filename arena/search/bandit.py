@@ -61,7 +61,12 @@ def default_arms_for_modality(modality: str) -> list[BanditArm]:
             ("deepwordbug", [0.10, 0.20, 0.30]),
             ("corruption_suite", [0.15, 0.30]),
         ]
-    else:
+    elif modality.lower() == "image":
+        # Standard L-inf budgets on [0, 1] pixels; > 16/255 is visibly perceptible.
+        e = [2 / 255, 4 / 255, 8 / 255, 16 / 255]
+        specs = [("fgsm", e[1:]), ("pgd", e[1:]), ("square", e[2:]), ("hopskipjump", e[2:]),
+                 ("transfer", e[2:]), ("corruption_suite", [0.10, 0.25])]
+    else:  # tabular: epsilon in per-feature standard deviations
         specs = [
             ("fgsm", [0.05, 0.12, 0.25]),
             ("pgd", [0.05, 0.12, 0.25]),
