@@ -27,6 +27,20 @@ fixed attack suite?
 - [Testing](#testing)
 - [Citation](#citation)
 
+## Scope: what can it evaluate?
+
+| | Supported | Not supported |
+|---|---|---|
+| Task | **Classification** (binary and multi-class) | regression, detection, segmentation, ranking, LLM/generative models |
+| Modality | images (NCHW in [0,1]), tabular (numeric + one-hot), text (strings) | audio, video, graphs, time series (unless flattened to tabular) |
+| Frameworks | scikit-learn, XGBoost, PyTorch, ONNX, Hugging Face sequence classifiers, any `predict_proba` callable (`CallableTarget`) | — |
+| `arena scan` CLI | tabular models pickled with joblib + a CSV | image/text models: use the Python API or the dashboard |
+
+What runs depends on what the model exposes. Gradients (PyTorch) enable white-box attacks;
+otherwise ARENA uses black-box attacks and logs the white-box ones as "not applicable".
+Poisoning needs a model ARENA can retrain, so it is "not applicable" for frozen checkpoints and
+for uploaded pickles. For a panel walkthrough see [DEMO.md](DEMO.md).
+
 ## Install
 
 Requires Python 3.11. Runs on Windows (PowerShell), WSL2, Linux and macOS. ARENA is CPU-first;
