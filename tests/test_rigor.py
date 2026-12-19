@@ -97,8 +97,8 @@ def test_every_defence_applies_to_torch_image_model(image_setup, name) -> None:
 
 
 def test_balanced_multiclass_is_not_flagged_imbalanced() -> None:
-    from arena.data.base import DatasetBundle
     from arena.core.target import InputConstraints, Modality
+    from arena.data.base import DatasetBundle
 
     y = np.repeat(np.arange(10), [98, 102, 100, 99, 101, 100, 100, 100, 100, 100])
     b = DatasetBundle("x", Modality.IMAGE, np.zeros((len(y), 1)), y, np.zeros((5, 1)), y[:5], 10, InputConstraints())
