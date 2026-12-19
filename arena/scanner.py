@@ -1,0 +1,475 @@
+"""High-level orchestration helpers for attack, defend, arena, and CI scan commands."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import joblib
+import numpy as np
+import pandas as pd
+
+from arena.attacks import AttackBudget, default_attacks_for_modality, get_attack
+from arena.core.config import (
+    ArenaConfig,
+    collect_library_versions,
+    detect_device,
+    set_global_seed,
+)
+from arena.core.results_store import ResultsStore, new_run_id
+from arena.core.runner import evaluate_target
+from arena.core.target import InputConstraints, Modality, SklearnTarget, Target, XGBoostTarget
+from arena.data import DatasetBundle, load_dataset
+from arena.defences import compose_defences
+from arena.models import train_model
+from arena.report import generate_full_report
+from arena.scoring import compute_severity, meets_threshold
+from arena.search import EvolutionaryDefenceSearch, run_selfplay_arena
+
+
+def evaluate_attack_portfolio(
+    target: Target,
+    dataset: DatasetBundle,
+    *,
+    attacks: list[str] | None = None,
+    epsilons: list[float] | None = None,
+    max_queries: int = 350,
+    seed: int = 42,
+    device: str = "cpu",
+    impact_weight: float = 0.7,
+    exploitability_weight: float = 0.3,
+    model_config: Any = None,
+) -> list[dict[str, Any]]:
+    """Run all configured threats and return standardized finding dicts with severity scores."""
+    names = attacks or default_attacks_for_modality(dataset.modality.value)
+    findings: list[dict[str, Any]] = []
+
+    for name in names:
+        atk = get_attack(name)
+        if epsilons is not None:
+            eps_list = epsilons
+        elif atk.family == "poisoning":
+            eps_list = [0.01, 0.05, 0.10]
+        elif atk.family == "shift":
+            eps_list = [0.0]
+        elif atk.family == "corruption":
+            eps_list = [0.10, 0.25]
+        else:
+            eps_list = [0.08, 0.20]
+
+        ok, reason = atk.check_applicable(target, dataset)
+        if not ok:
+            res = atk.not_applicable(target, AttackBudget(epsilon=eps_list[0], seed=seed), reason)
+            sev = compute_severity(res, impact_weight=impact_weight, exploitability_weight=exploitability_weight)
+            findings.append(
+                {
+                    "attack_name": res.attack_name,
+                    "family": res.family,
+                    "access": res.access,
+                    "epsilon": None,
+                    "status": res.status,
+                    "reason": res.reason,
+                    "clean_metric": None,
+                    "robust_metric": None,
+                    "attack_success_rate": None,
+                    "queries_used": 0,
+                    "elapsed_seconds": 0.0,
+                    "constraint_valid": None,
+                    "owasp_id": sev.owasp_id,
+                    "severity_score": 0.0,
+                    "severity_band": "none",
+                    "impact": 0.0,
+                    "exploitability": sev.exploitability,
+                    "k_score": sev.k_score,
+                    "c_score": sev.c_score,
+                    "v_score": sev.v_score,
+                    "details": {},
+                }
+            )
+            continue
+
+        for eps in eps_list:
+            budget = AttackBudget(
+                epsilon=float(eps),
+                max_queries=max_queries,
+                steps=6,
+                seed=seed,
+                extra={"device": device, "model_config": model_config} if model_config is not None else {"device": device},
+            )
+            res = atk.run(target, dataset, budget)
+            sev = compute_severity(res, impact_weight=impact_weight, exploitability_weight=exploitability_weight)
+            findings.append(
+                {
+                    "attack_name": res.attack_name,
+                    "family": res.family,
+                    "access": res.access,
+                    "epsilon": res.epsilon,
+                    "status": res.status,
+                    "reason": res.reason,
+                    "clean_metric": round(res.clean_metric, 4),
+                    "robust_metric": round(res.robust_metric, 4),
+                    "attack_success_rate": round(res.attack_success_rate, 4),
+                    "queries_used": res.queries_used,
+                    "elapsed_seconds": res.elapsed_seconds,
+                    "constraint_valid": res.constraint_valid,
+                    "owasp_id": sev.owasp_id,
+                    "severity_score": sev.score,
+                    "severity_band": sev.band,
+                    "impact": sev.impact,
+                    "exploitability": sev.exploitability,
+                    "k_score": sev.k_score,
+                    "c_score": sev.c_score,
+                    "v_score": sev.v_score,
+                    "details": res.details,
+                }
+            )
+    return findings
+
+
+def persist_findings(
+    store: ResultsStore,
+    *,
+    run_id: str,
+    config_hash: str,
+    modality: str,
+    dataset_name: str,
+    model_name: str,
+    seed: int,
+    findings: list[dict[str, Any]],
+    lib_versions: dict[str, str],
+) -> None:
+    for f in findings:
+        store.log_attack_result(
+            run_id=run_id,
+            config_hash=config_hash,
+            modality=modality,
+            dataset=dataset_name,
+            model_name=model_name,
+            seed=seed,
+            attack_name=f["attack_name"],
+            family=f["family"],
+            access=f["access"],
+            epsilon=f.get("epsilon"),
+            status=f["status"],
+            reason=f.get("reason", ""),
+            clean_metric=f.get("clean_metric"),
+            robust_metric=f.get("robust_metric"),
+            attack_success_rate=f.get("attack_success_rate"),
+            queries_used=int(f.get("queries_used", 0)),
+            elapsed_seconds=float(f.get("elapsed_seconds", 0.0)),
+            constraint_valid=f.get("constraint_valid"),
+            owasp_id=f.get("owasp_id", ""),
+            severity_score=f.get("severity_score"),
+            severity_band=f.get("severity_band", ""),
+            impact=f.get("impact"),
+            exploitability=f.get("exploitability"),
+            k_score=f.get("k_score"),
+            c_score=f.get("c_score"),
+            v_score=f.get("v_score"),
+            details=f.get("details"),
+            library_versions=lib_versions,
+            sync_parquet=False,
+        )
+    store.sync_all_parquet()
+
+
+def run_attack_pipeline(cfg: ArenaConfig, seed: int | None = None) -> dict[str, Any]:
+    """Train target (per config), run full threat portfolio, persist, and write report."""
+    device = detect_device(cfg.device)
+    s = cfg.seeds[0] if seed is None else seed
+    set_global_seed(s)
+    dataset = load_dataset(cfg.data, seed=s)
+    target = train_model(dataset, cfg.model, seed=s, device=device)
+    clean_m = evaluate_target(target, dataset.X_test, dataset.y_test, dataset.primary_metric)
+
+    attack_names = [a.name for a in cfg.attacks] if cfg.attacks else None
+    findings = evaluate_attack_portfolio(
+        target,
+        dataset,
+        attacks=attack_names,
+        max_queries=min(cfg.search.query_budget, 400),
+        seed=s,
+        device=device,
+        impact_weight=cfg.scoring.impact_weight,
+        exploitability_weight=cfg.scoring.exploitability_weight,
+        model_config=cfg.model,
+    )
+
+    store = ResultsStore(cfg.output.db_path, cfg.output.parquet_dir)
+    lib_versions = collect_library_versions()
+    run_id = new_run_id(f"atk_{cfg.data.name}_{cfg.model.name}_s{s}")
+    persist_findings(
+        store,
+        run_id=run_id,
+        config_hash=cfg.config_hash(),
+        modality=dataset.modality.value,
+        dataset_name=dataset.name,
+        model_name=cfg.model.name,
+        seed=s,
+        findings=findings,
+        lib_versions=lib_versions,
+    )
+
+    report_dir = Path(cfg.output.reports_dir) / f"{cfg.data.name}_{cfg.model.name}_s{s}"
+    report = generate_full_report(
+        out_dir=report_dir,
+        model_name=cfg.model.name,
+        dataset_name=dataset.name,
+        modality=dataset.modality.value,
+        primary_metric=dataset.primary_metric,
+        clean_metric=clean_m["primary"],
+        config_hash=cfg.config_hash(),
+        findings=findings,
+        library_versions=lib_versions,
+        impact_weight=cfg.scoring.impact_weight,
+        sensitivity_delta=cfg.scoring.sensitivity_delta,
+    )
+    return {
+        "run_id": run_id,
+        "clean_metric": clean_m["primary"],
+        "findings": findings,
+        "report": report,
+    }
+
+
+def run_defend_and_arena(cfg: ArenaConfig, seed: int | None = None) -> dict[str, Any]:
+    """Run evolutionary defence search + 3-round self-play arena + unified report."""
+    device = detect_device(cfg.device)
+    s = cfg.seeds[0] if seed is None else seed
+    set_global_seed(s)
+    dataset = load_dataset(cfg.data, seed=s)
+    base_target = train_model(dataset, cfg.model, seed=s, device=device)
+
+    evo = EvolutionaryDefenceSearch(
+        population_size=cfg.search.evo_population,
+        generations=cfg.search.evo_generations,
+        seed=s,
+    ).run(base_target, dataset, device=device)
+
+    sp = run_selfplay_arena(
+        base_target,
+        dataset,
+        rounds=cfg.search.selfplay_rounds,
+        epsilon=0.28,
+        seed=s,
+        device=device,
+    )
+
+    store = ResultsStore(cfg.output.db_path, cfg.output.parquet_dir)
+    lib_versions = collect_library_versions()
+    run_id = new_run_id(f"arena_{cfg.data.name}_{cfg.model.name}_s{s}")
+    cfg_hash = cfg.config_hash()
+
+    for row in evo["candidates"]:
+        store.log_defence_result(
+            run_id=run_id,
+            config_hash=cfg_hash,
+            modality=dataset.modality.value,
+            dataset=dataset.name,
+            model_name=cfg.model.name,
+            seed=s,
+            defence_combo=row["defence_combo"],
+            clean_accuracy=row["clean_accuracy"],
+            robust_accuracy=row["robust_accuracy"],
+            tradeoff_index=row["tradeoff_index"],
+            latency_ms=row["latency_ms"],
+            is_pareto=row["is_pareto"],
+            details=row,
+            library_versions=lib_versions,
+            sync_parquet=False,
+        )
+
+    for rec in sp["records"]:
+        store.log_selfplay_round(
+            run_id=run_id,
+            config_hash=cfg_hash,
+            modality=dataset.modality.value,
+            dataset=dataset.name,
+            model_name=cfg.model.name,
+            seed=s,
+            round_num=rec["round_num"],
+            defence_name=rec["defence_name"],
+            attack_name=rec["attack_name"],
+            adaptive=rec["adaptive"],
+            clean_metric=rec["clean_metric"],
+            robust_metric=rec["robust_metric"],
+            severity_score=rec["severity_score"],
+            severity_band=rec["severity_band"],
+            queries_used=rec["queries_used"],
+            sync_parquet=False,
+        )
+    store.sync_all_parquet()
+
+    # Also evaluate threat portfolio on baseline for the report
+    findings = evaluate_attack_portfolio(
+        base_target,
+        dataset,
+        attacks=[a.name for a in cfg.attacks] if cfg.attacks else None,
+        max_queries=min(cfg.search.query_budget, 300),
+        seed=s,
+        device=device,
+        model_config=cfg.model,
+    )
+    report_dir = Path(cfg.output.reports_dir) / f"arena_{cfg.data.name}_{cfg.model.name}_s{s}"
+    report = generate_full_report(
+        out_dir=report_dir,
+        model_name=cfg.model.name,
+        dataset_name=dataset.name,
+        modality=dataset.modality.value,
+        primary_metric=dataset.primary_metric,
+        clean_metric=evo["base_clean"],
+        config_hash=cfg_hash,
+        findings=findings,
+        library_versions=lib_versions,
+        defence_rows=evo["candidates"],
+        selfplay_rows=sp["records"],
+        impact_weight=cfg.scoring.impact_weight,
+        sensitivity_delta=cfg.scoring.sensitivity_delta,
+    )
+    return {"run_id": run_id, "evolution": evo, "selfplay": sp, "report": report}
+
+
+def load_model_and_csv(
+    model_path: str | Path,
+    data_path: str | Path,
+    target_col: str | None = None,
+) -> tuple[Target, DatasetBundle]:
+    """Load a pickled/joblib classifier and CSV dataset for CI scanning."""
+    df = pd.read_csv(data_path)
+    if target_col is None:
+        target_col = "target" if "target" in df.columns else ("label" if "label" in df.columns else df.columns[-1])
+    y = df[target_col].to_numpy(dtype=int)
+    feat_df = df.drop(columns=[target_col])
+    X = feat_df.to_numpy(dtype=np.float64)
+    n_classes = int(max(2, len(np.unique(y))))
+    cmin = np.min(X, axis=0)
+    cmax = np.max(X, axis=0)
+    constraints = InputConstraints(clip_min=cmin, clip_max=cmax, feature_names=list(feat_df.columns))
+
+    split = max(1, int(len(X) * 0.7))
+    dataset = DatasetBundle(
+        name=Path(data_path).stem,
+        modality=Modality.TABULAR,
+        X_train=X[:split],
+        y_train=y[:split],
+        X_test=X[split:] if split < len(X) else X,
+        y_test=y[split:] if split < len(X) else y,
+        num_classes=n_classes,
+        constraints=constraints,
+        feature_names=list(feat_df.columns),
+        metadata={"source": str(data_path)},
+    )
+
+    obj = joblib.load(model_path)
+    if isinstance(obj, Target):
+        target = obj
+        target.constraints = constraints
+    else:
+        cls_name = type(obj).__module__.lower()
+        if "xgboost" in cls_name:
+            target = XGBoostTarget(obj, modality=Modality.TABULAR, num_classes=n_classes, constraints=constraints, name=Path(model_path).stem)
+        else:
+            target = SklearnTarget(obj, modality=Modality.TABULAR, num_classes=n_classes, constraints=constraints, name=Path(model_path).stem)
+    return target, dataset
+
+
+def run_ci_scan(
+    *,
+    model_path: str | Path,
+    data_path: str | Path,
+    fail_on: str = "high",
+    out_dir: str | Path = "outputs/scan",
+    target_col: str | None = None,
+    epsilons: list[float] | None = None,
+    attacks: list[str] | None = None,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Run CI security scan on a model+CSV and decide pass/fail exit status."""
+    set_global_seed(seed)
+    target, dataset = load_model_and_csv(model_path, data_path, target_col=target_col)
+    clean_m = evaluate_target(target, dataset.X_test, dataset.y_test, dataset.primary_metric)
+    scan_attacks = attacks or ["fgsm", "pgd", "square", "corruption_suite"]
+    scan_eps = epsilons or [0.35]
+    findings = evaluate_attack_portfolio(
+        target,
+        dataset,
+        attacks=scan_attacks,
+        epsilons=scan_eps,
+        max_queries=220,
+        seed=seed,
+    )
+    report = generate_full_report(
+        out_dir=out_dir,
+        model_name=target.name,
+        dataset_name=dataset.name,
+        modality=dataset.modality.value,
+        primary_metric=dataset.primary_metric,
+        clean_metric=clean_m["primary"],
+        config_hash=f"scan_{Path(model_path).stem}",
+        findings=findings,
+        library_versions=collect_library_versions(),
+    )
+    failing = [
+        f
+        for f in findings
+        if f.get("status") == "ok" and meets_threshold(str(f.get("severity_band", "none")), fail_on)
+    ]
+    return {
+        "passed": len(failing) == 0,
+        "fail_on": fail_on,
+        "failing_findings": failing,
+        "max_severity": report["max_severity"],
+        "max_band": report["max_band"],
+        "clean_metric": clean_m["primary"],
+        "findings": findings,
+        "report": report,
+    }
+
+
+def make_ci_demo_artifacts(out_dir: str | Path = "outputs/ci_demo") -> dict[str, str]:
+    """Create a tiny dataset, a deliberately weak model, and a hardened model for CI demo."""
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(7)
+    n = 220
+    # 10 correlated features -> classic high-dimensional linear fragility (Goodfellow et al.)
+    X = rng.normal(0.0, 1.0, size=(n, 10))
+    w = np.array([1.1, -1.0, 0.9, 0.85, -0.8, 0.75, -0.7, 0.65, -0.6, 0.55])
+    logits = X @ w
+    y = (logits > 0).astype(int)
+
+    df = pd.DataFrame(X, columns=[f"f{i}" for i in range(10)])
+    df["target"] = y
+    csv_path = out / "demo_data.csv"
+    df.to_csv(csv_path, index=False)
+
+    # Weak model: sharp high-C logistic regression (very sensitive to FGSM/PGD)
+    weak = Pipeline([("scaler", StandardScaler()), ("clf", LogisticRegression(C=50.0, max_iter=500))])
+    weak.fit(X[:150], y[:150])
+    weak_path = out / "weak_model.pkl"
+    joblib.dump(weak, weak_path)
+
+    # Hardened model: noise-augmented shallow RandomForest ensemble
+    X_aug = np.vstack([X[:150], X[:150] + rng.normal(0.0, 0.30, size=(150, 10))])
+    y_aug = np.concatenate([y[:150], y[:150]])
+    from sklearn.ensemble import RandomForestClassifier
+
+    hard = RandomForestClassifier(n_estimators=80, max_depth=4, random_state=7)
+    hard.fit(X_aug, y_aug)
+    hard_path = out / "hardened_model.pkl"
+    joblib.dump(hard, hard_path)
+
+    return {
+        "data": str(csv_path),
+        "weak_model": str(weak_path),
+        "hardened_model": str(hard_path),
+    }
+
+
+def build_hardened_target_wrapper(base_target: Target, dataset: DatasetBundle, seed: int = 42) -> Target:
+    """Convenience helper wrapping a base model with adversarial training + smoothing."""
+    return compose_defences(["adversarial_training", "randomized_smoothing"], base_target, dataset, seed=seed)

@@ -1,0 +1,418 @@
+"""ARENA command-line interface (train, attack, defend, arena, scan, report, dashboard, reproduce)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Optional
+
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+from arena import BANNER, DECISIONS, __version__
+from arena.core.config import load_config
+from arena.core.runner import run_train
+
+HELP_TEXT = f"""ARENA v{__version__} - Automated Red/Blue Evaluation Arena for ML Models ("pytest for ML security").
+
+RESPONSIBLE USE: Implements only published adversarial ML attacks and defences
+for offline defensive evaluation of authorized/public classifiers.
+
+QUICKSTART (Fresh clone -> first report):
+  1. pip install -e ".[dev]"
+  2. arena train --config configs/tabular_adult.yaml --fast
+  3. arena attack --config configs/tabular_adult.yaml --fast
+  4. arena arena --config configs/tabular_adult.yaml --fast
+  5. arena reproduce --paper
+
+{DECISIONS}
+"""
+
+app = typer.Typer(
+    name="arena",
+    help=HELP_TEXT,
+    no_args_is_help=True,
+    add_completion=False,
+)
+console = Console()
+
+
+def _print_banner() -> None:
+    console.print(Panel(BANNER, border_style="cyan", expand=False))
+
+
+@app.command("train")
+def cmd_train(
+    config: Path = typer.Option(..., "--config", "-c", help="Path to experiment YAML config."),
+    fast: bool = typer.Option(False, "--fast", help="Use fast laptop CPU settings."),
+    full: bool = typer.Option(False, "--full", help="Use full paper-protocol settings."),
+    seed: Optional[int] = typer.Option(None, "--seed", help="Run a single seed override."),
+    no_save: bool = typer.Option(False, "--no-save", help="Do not persist trained model weights."),
+) -> None:
+    """Train baseline classifier(s) across configured seeds and store results."""
+    _print_banner()
+    mode = "full" if full else ("fast" if fast else None)
+    cfg = load_config(config, mode_override=mode)
+    results = run_train(cfg, save_model=not no_save, single_seed=seed)
+
+    table = Table(title=f"Baseline Training Summary ({cfg.data.name} / {cfg.model.name})")
+    table.add_column("Seed", justify="right")
+    table.add_column("Metric")
+    table.add_column("Primary", justify="right")
+    table.add_column("Accuracy", justify="right")
+    table.add_column("Macro-F1", justify="right")
+    table.add_column("Latency ms", justify="right")
+    table.add_column("Config Hash")
+
+    for r in results:
+        m = r["metrics"]
+        table.add_row(
+            str(r["seed"]),
+            r["primary_metric"],
+            f"{m['primary']:.4f}",
+            f"{m['accuracy']:.4f}",
+            f"{m['macro_f1']:.4f}",
+            f"{m['latency_ms_per_sample']:.4f}",
+            r["config_hash"],
+        )
+    console.print(table)
+
+
+@app.command("attack")
+def cmd_attack(
+    config: Path = typer.Option(..., "--config", "-c", help="Path to experiment YAML config."),
+    fast: bool = typer.Option(False, "--fast", help="Use fast laptop CPU settings."),
+    full: bool = typer.Option(False, "--full", help="Use full paper-protocol settings."),
+    seed: Optional[int] = typer.Option(None, "--seed", help="Single seed override."),
+) -> None:
+    """Run full threat portfolio (evasion, corruption, shift, poisoning) and generate reports."""
+    from arena.scanner import run_attack_pipeline
+
+    _print_banner()
+    mode = "full" if full else ("fast" if fast else None)
+    cfg = load_config(config, mode_override=mode)
+    out = run_attack_pipeline(cfg, seed=seed)
+
+    table = Table(title=f"Threat Portfolio Findings ({cfg.data.name} / {cfg.model.name})")
+    table.add_column("Attack")
+    table.add_column("Family")
+    table.add_column("Eps", justify="right")
+    table.add_column("Robust", justify="right")
+    table.add_column("I / E (K,C,V)")
+    table.add_column("Score", justify="right")
+    table.add_column("Band")
+    table.add_column("OWASP")
+
+    for f in out["findings"]:
+        if f["status"] == "ok":
+            comp = f"{f['impact']:.2f}/{f['exploitability']:.2f} ({f['k_score']:.1f},{f['c_score']:.1f},{f['v_score']:.1f})"
+            table.add_row(
+                f["attack_name"],
+                f["family"],
+                f"{f['epsilon']:.2f}",
+                f"{f['robust_metric']:.3f}",
+                comp,
+                f"{f['severity_score']:.2f}",
+                f["severity_band"].upper(),
+                f["owasp_id"][:18],
+            )
+        else:
+            table.add_row(f["attack_name"], f["family"], "-", "-", f"N/A: {f['reason'][:20]}", "0.00", "N/A", f["owasp_id"][:18])
+    console.print(table)
+    console.print(f"[green]Reports written:[/green] {out['report']['html']} | {out['report']['pdf']} | {out['report']['sarif']}")
+
+
+@app.command("defend")
+def cmd_defend(
+    config: Path = typer.Option(..., "--config", "-c", help="Path to experiment YAML config."),
+    fast: bool = typer.Option(False, "--fast", help="Use fast laptop CPU settings."),
+    full: bool = typer.Option(False, "--full", help="Use full paper-protocol settings."),
+    seed: Optional[int] = typer.Option(None, "--seed", help="Single seed override."),
+) -> None:
+    """Run evolutionary defence stack search and output the Pareto front."""
+    from arena.core.config import detect_device, set_global_seed
+    from arena.data import load_dataset
+    from arena.models import train_model
+    from arena.report.plots import plot_pareto_front
+    from arena.search import EvolutionaryDefenceSearch
+
+    _print_banner()
+    mode = "full" if full else ("fast" if fast else None)
+    cfg = load_config(config, mode_override=mode)
+    s = cfg.seeds[0] if seed is None else seed
+    set_global_seed(s)
+    device = detect_device(cfg.device)
+    ds = load_dataset(cfg.data, seed=s)
+    target = train_model(ds, cfg.model, seed=s, device=device)
+    evo = EvolutionaryDefenceSearch(
+        population_size=cfg.search.evo_population,
+        generations=cfg.search.evo_generations,
+        seed=s,
+    ).run(target, ds, device=device)
+
+    plot_path = Path(cfg.output.reports_dir) / f"pareto_{cfg.data.name}_{cfg.model.name}_s{s}.png"
+    plot_pareto_front(evo["candidates"], plot_path)
+
+    table = Table(title=f"Defence Search Pareto Results ({cfg.data.name} / {cfg.model.name})")
+    table.add_column("Defence Combo")
+    table.add_column("Clean", justify="right")
+    table.add_column("Robust", justify="right")
+    table.add_column("Trade-Off T", justify="right")
+    table.add_column("Latency ms", justify="right")
+    table.add_column("Pareto")
+    for r in sorted(evo["candidates"], key=lambda x: -x["robust_accuracy"]):
+        table.add_row(
+            r["defence_combo"],
+            f"{r['clean_accuracy']:.4f}",
+            f"{r['robust_accuracy']:.4f}",
+            f"{r['tradeoff_index']:.2f}",
+            f"{r['latency_ms']:.3f}",
+            "YES" if r["is_pareto"] else "no",
+        )
+    console.print(table)
+    console.print(f"[cyan]Recommended:[/cyan] {evo['recommended']['defence_combo']} | Plot: {plot_path}")
+
+
+@app.command("arena")
+def cmd_arena(
+    config: Path = typer.Option(..., "--config", "-c", help="Path to experiment YAML config."),
+    fast: bool = typer.Option(False, "--fast", help="Use fast laptop CPU settings."),
+    full: bool = typer.Option(False, "--full", help="Use full paper-protocol settings."),
+    seed: Optional[int] = typer.Option(None, "--seed", help="Single seed override."),
+) -> None:
+    """Run full Arena: defence search + 3 adaptive self-play rounds + full report."""
+    from arena.scanner import run_defend_and_arena
+
+    _print_banner()
+    mode = "full" if full else ("fast" if fast else None)
+    cfg = load_config(config, mode_override=mode)
+    out = run_defend_and_arena(cfg, seed=seed)
+
+    table = Table(title="Self-Play Adaptive Arena Rounds")
+    table.add_column("Round", justify="right")
+    table.add_column("Defence")
+    table.add_column("Attack")
+    table.add_column("Adaptive")
+    table.add_column("Clean", justify="right")
+    table.add_column("Robust", justify="right")
+    table.add_column("Severity", justify="right")
+    table.add_column("Band")
+    for r in out["selfplay"]["records"]:
+        table.add_row(
+            str(r["round_num"]),
+            r["defence_name"],
+            r["attack_name"],
+            "YES" if r["adaptive"] else "no",
+            f"{r['clean_metric']:.3f}",
+            f"{r['robust_metric']:.3f}",
+            f"{r['severity_score']:.2f}",
+            r["severity_band"].upper(),
+        )
+    console.print(table)
+    console.print(f"[green]Arena report:[/green] {out['report']['html']} | {out['report']['pdf']}")
+
+
+@app.command("scan")
+def cmd_scan(
+    model: Path = typer.Option(..., "--model", "-m", help="Path to pickled/joblib model file."),
+    data: Path = typer.Option(..., "--data", "-d", help="Path to CSV evaluation dataset."),
+    fail_on: str = typer.Option("high", "--fail-on", help="Threshold band: none | low | medium | high | critical."),
+    out: Path = typer.Option(Path("outputs/scan"), "--out", "-o", help="Output report directory."),
+    target_col: Optional[str] = typer.Option(None, "--target-col", help="Target label column in CSV."),
+    seed: int = typer.Option(42, "--seed", help="Random seed."),
+) -> None:
+    """CI-ready ML security scan returning non-zero exit code if findings meet --fail-on."""
+    from arena.scanner import run_ci_scan
+
+    _print_banner()
+    res = run_ci_scan(
+        model_path=model,
+        data_path=data,
+        fail_on=fail_on,
+        out_dir=out,
+        target_col=target_col,
+        seed=seed,
+    )
+    status_color = "green" if res["passed"] else "red"
+    status_text = "PASS" if res["passed"] else "FAIL"
+    console.print(
+        f"[{status_color}]CI SCAN {status_text}[/{status_color}] | "
+        f"Max severity: {res['max_severity']:.2f} ({res['max_band'].upper()}) | "
+        f"Threshold: {fail_on.upper()} | Clean: {res['clean_metric']:.4f}"
+    )
+    console.print(
+        f"Reports: JSON={res['report']['json']} | SARIF={res['report']['sarif']} | "
+        f"HTML={res['report']['html']} | PDF={res['report']['pdf']} ({res['report']['pdf_engine']})"
+    )
+    if not res["passed"]:
+        raise typer.Exit(code=1)
+
+
+@app.command("demo-ci")
+def cmd_demo_ci(
+    out: Path = typer.Option(Path("outputs/ci_demo"), "--out", help="Directory for demo model & CSV artifacts."),
+) -> None:
+    """Generate a tiny dataset + weak model + hardened model for testing `arena scan`."""
+    from arena.scanner import make_ci_demo_artifacts
+
+    _print_banner()
+    paths = make_ci_demo_artifacts(out)
+    console.print_json(json.dumps(paths, indent=2))
+
+
+@app.command("report")
+def cmd_report(
+    config: Path = typer.Option(..., "--config", "-c", help="Path to experiment YAML config."),
+    fast: bool = typer.Option(False, "--fast", help="Use fast laptop CPU settings."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Report output directory."),
+) -> None:
+    """Generate JSON, SARIF, HTML, and PDF report from stored results or a fresh fast run."""
+    from arena.core.config import collect_library_versions
+    from arena.core.results_store import ResultsStore
+    from arena.report import generate_full_report
+    from arena.scanner import run_attack_pipeline
+
+    _print_banner()
+    cfg = load_config(config, mode_override="fast" if fast else None)
+    store = ResultsStore(cfg.output.db_path, cfg.output.parquet_dir)
+    df = store.read_table("attack_results", config_hash=cfg.config_hash())
+    if df.empty:
+        out_res = run_attack_pipeline(cfg)
+        console.print(f"[green]Generated fresh report:[/green] {out_res['report']['html']} | {out_res['report']['pdf']}")
+        return
+    findings = df.to_dict(orient="records")
+    clean_m = float(df["clean_metric"].dropna().max()) if df["clean_metric"].notna().any() else 0.0
+    rep_dir = out or (Path(cfg.output.reports_dir) / f"{cfg.data.name}_{cfg.model.name}")
+    rep = generate_full_report(
+        out_dir=rep_dir,
+        model_name=cfg.model.name,
+        dataset_name=cfg.data.name,
+        modality=cfg.data.modality,
+        primary_metric="macro_f1" if cfg.data.imbalanced else "accuracy",
+        clean_metric=clean_m,
+        config_hash=cfg.config_hash(),
+        findings=findings,
+        library_versions=collect_library_versions(),
+    )
+    console.print(f"[green]Report exported:[/green] {rep['html']} | {rep['pdf']} | {rep['sarif']} | {rep['json']}")
+
+
+@app.command("benchmark-bandit")
+def cmd_benchmark_bandit(
+    config: Path = typer.Option(Path("configs/tabular_adult.yaml"), "--config", "-c", help="Experiment YAML config."),
+    seed: int = typer.Option(42, "--seed", help="Random seed."),
+    budget: int = typer.Option(900, "--budget", help="Query budget per method."),
+    out: Path = typer.Option(Path("outputs/bandit_benchmark.json"), "--out", help="JSON path to save benchmark."),
+) -> None:
+    """Compare UCB1 bandit vs fixed round-robin suite (queries to 95% of worst severity)."""
+    from arena.core.config import detect_device, set_global_seed
+    from arena.data import load_dataset
+    from arena.models import train_model
+    from arena.search import (
+        UCBBanditSearch,
+        default_arms_for_modality,
+        queries_to_reach_fraction,
+        run_round_robin_baseline,
+    )
+
+    _print_banner()
+    cfg = load_config(config, mode_override="fast")
+    set_global_seed(seed)
+    ds = load_dataset(cfg.data, seed=seed)
+    target = train_model(ds, cfg.model, seed=seed, device=detect_device(cfg.device))
+    arms = default_arms_for_modality(ds.modality.value)
+
+    target.reset_queries()
+    ucb_out = UCBBanditSearch(arms=arms, query_budget=budget, seed=seed).run(target, ds)
+    target.reset_queries()
+    rr_out = run_round_robin_baseline(target, ds, arms=arms, query_budget=budget, seed=seed)
+
+    worst = max(ucb_out["best_severity"], rr_out["best_severity"], 0.1)
+    thresh = 0.95 * worst
+    q_ucb = queries_to_reach_fraction(ucb_out["history"], thresh)
+    q_rr = queries_to_reach_fraction(rr_out["history"], thresh)
+    payload = {
+        "dataset": ds.name,
+        "model": cfg.model.name,
+        "seed": seed,
+        "budget": budget,
+        "target_95pct_severity": round(thresh, 3),
+        "ucb_best_severity": ucb_out["best_severity"],
+        "rr_best_severity": rr_out["best_severity"],
+        "ucb_queries_to_95pct": q_ucb,
+        "rr_queries_to_95pct": q_rr,
+        "ucb_best_arm": ucb_out["best_arm"],
+        "rr_best_arm": rr_out["best_arm"],
+        "ucb_history": ucb_out["history"],
+        "rr_history": rr_out["history"],
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    console.print_json(json.dumps({k: v for k, v in payload.items() if not k.endswith("_history")}, indent=2))
+
+
+@app.command("dashboard")
+def cmd_dashboard() -> None:
+    """Launch the interactive Streamlit live dashboard."""
+    app_path = Path(__file__).parent / "dashboard" / "app.py"
+    console.print(f"[cyan]Launching Streamlit dashboard:[/cyan] {app_path}")
+    subprocess.run([sys.executable, "-m", "streamlit", "run", str(app_path)], check=False)
+
+
+@app.command("reproduce")
+def cmd_reproduce(
+    paper: bool = typer.Option(True, "--paper", help="Run the cross-modality experiment matrix & analysis notebook."),
+    fast: bool = typer.Option(True, "--fast/--full", help="Use fast laptop settings (default) or full paper protocol."),
+) -> None:
+    """One-command reproduction of baselines, attacks, defences, H1-H6 tests, CSV/LaTeX tables & report."""
+    _print_banner()
+    script = Path(__file__).resolve().parent.parent / "scripts" / "run_experiments.py"
+    if not script.exists():
+        console.print(f"[red]Missing experiment script:[/red] {script}")
+        raise typer.Exit(code=1)
+    cmd = [sys.executable, str(script), "--mode", "fast" if fast else "full"]
+    res = subprocess.run(cmd, check=False)
+    if res.returncode != 0:
+        raise typer.Exit(code=res.returncode)
+
+
+@app.command("show-results")
+def cmd_show_results(
+    db: Path = typer.Option(Path("outputs/arena_results.db"), "--db", help="SQLite results database path."),
+    table: str = typer.Option("runs", "--table", help="Table: runs | attack_results | defence_results | selfplay_rounds."),
+    limit: int = typer.Option(20, "--limit", help="Maximum rows to print."),
+) -> None:
+    """Inspect stored ARENA results."""
+    from arena.core.results_store import ResultsStore
+
+    store = ResultsStore(db)
+    df = store.read_table(table)
+    if df.empty:
+        console.print(f"[yellow]No rows in table '{table}'.[/yellow]")
+        return
+    cols = [c for c in df.columns if not c.endswith("_json")][:10]
+    console.print(df[cols].tail(limit).to_string(index=False))
+
+
+@app.command("info")
+def cmd_info() -> None:
+    """Show detected device and key library versions."""
+    from arena.core.config import collect_library_versions, detect_device
+
+    payload = {"device": detect_device(), "versions": collect_library_versions()}
+    console.print_json(json.dumps(payload, indent=2))
+
+
+@app.command("version")
+def cmd_version() -> None:
+    """Print version, responsible-use notice, and design decisions."""
+    _print_banner()
+    console.print(DECISIONS)
+
+
+if __name__ == "__main__":
+    app()
