@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>ARENA Report - {{ model_name }} / {{ dataset_name }}</title>
+  <style>
+    body { font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 28px; color: #0f172a; background: #f8fafc; }
+    .header { background: #0f172a; color: #f8fafc; padding: 20px 24px; border-radius: 10px; }
+    .header h1 { margin: 0 0 6px 0; font-size: 22px; }
+    .meta { font-size: 13px; color: #cbd5e1; }
+    .cards { display: flex; gap: 14px; margin: 18px 0; flex-wrap: wrap; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 18px; min-width: 150px; }
+    .card .label { font-size: 11px; color: #64748b; text-transform: uppercase; }
+    .card .val { font-size: 22px; font-weight: 700; margin-top: 4px; }
+    section { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px 20px; margin-bottom: 18px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 7px 8px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 600; }
+    .badge { padding: 2px 7px; border-radius: 12px; font-size: 10px; font-weight: 700; color: #fff; display: inline-block; }
+    .b-none { background: #64748b; } .b-low { background: #16a34a; } .b-medium { background: #d97706; }
+    .b-high { background: #dc2626; } .b-critical { background: #7f1d1d; }
+    img { max-width: 100%; border: 1px solid #e2e8f0; border-radius: 6px; }
+    .notice { font-size: 11px; color: #475569; background: #e2e8f0; padding: 10px 14px; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>ARENA Security Evaluation Report</h1>
+    <div class="meta">
+      Model: <strong>{{ model_name }}</strong> &bull; Dataset: <strong>{{ dataset_name }}</strong> ({{ modality }})
+      &bull; Config Hash: <code>{{ config_hash }}</code> &bull; Generated: {{ generated_at }}
+    </div>
+  </div>
+
+  <div class="cards">
+    <div class="card"><div class="label">Max ML-Severity</div><div class="val">{{ "%.2f"|format(max_severity) }} / 10</div></div>
+    <div class="card"><div class="label">Highest Band</div><div class="val"><span class="badge b-{{ max_band }}">{{ max_band|upper }}</span></div></div>
+    <div class="card"><div class="label">Clean ({{ primary_metric }})</div><div class="val">{{ "%.4f"|format(clean_metric) }}</div></div>
+    <div class="card"><div class="label">Applicable Findings</div><div class="val">{{ n_applicable }} / {{ findings|length }}</div></div>
+    <div class="card"><div class="label">Sensitivity &tau; (+/-{{ sensitivity.delta }})</div><div class="val">{{ sensitivity.kendall_tau_plus }} / {{ sensitivity.kendall_tau_minus }}</div></div>
+  </div>
+
+  {% if severity_plot_uri %}
+  <section>
+    <h2>Threat Severity Profile</h2>
+    <img src="{{ severity_plot_uri }}" alt="Severity Chart" />
+  </section>
+  {% endif %}
+
+  <section>
+    <h2>Findings &amp; Component Breakdown</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Attack</th><th>Family</th><th>Eps</th><th>Clean</th><th>Robust</th><th>ASR</th>
+          <th>I</th><th>E (K, C, V)</th><th>Score</th><th>Band</th><th>OWASP / Tag</th><th>Valid</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in findings %}
+        <tr>
+          <td><strong>{{ f.attack_name }}</strong></td>
+          <td>{{ f.family }}</td>
+          <td>{{ "%.2f"|format(f.epsilon) if f.epsilon is not none else "-" }}</td>
+          {% if f.status == "ok" %}
+          <td>{{ "%.3f"|format(f.clean_metric) }}</td>
+          <td>{{ "%.3f"|format(f.robust_metric) }}</td>
+          <td>{{ "%.3f"|format(f.attack_success_rate) }}</td>
+          <td>{{ "%.3f"|format(f.impact) }}</td>
+          <td>{{ "%.3f"|format(f.exploitability) }} ({{ "%.2f"|format(f.k_score) }}, {{ "%.2f"|format(f.c_score) }}, {{ "%.2f"|format(f.v_score) }})</td>
+          <td><strong>{{ "%.2f"|format(f.severity_score) }}</strong></td>
+          <td><span class="badge b-{{ f.severity_band }}">{{ f.severity_band|upper }}</span></td>
+          <td>{{ f.owasp_id }}</td>
+          <td>{{ "PASS" if f.constraint_valid else "FAIL" }}</td>
+          {% else %}
+          <td colspan="7"><em>not applicable: {{ f.reason }}</em></td>
+          <td><span class="badge b-none">N/A</span></td>
+          <td>{{ f.owasp_id }}</td>
+          <td>-</td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  {% if pareto_plot_uri %}
+  <section>
+    <h2>Defence Stack Pareto Front</h2>
+    <img src="{{ pareto_plot_uri }}" alt="Pareto Front" />
+  </section>
+  {% endif %}
+
+  {% if selfplay_plot_uri %}
+  <section>
+    <h2>Self-Play Adaptive Arena</h2>
+    <img src="{{ selfplay_plot_uri }}" alt="Self-Play Rounds" />
+  </section>
+  {% endif %}
+
+  <section>
+    <h2>Sensitivity Analysis (Kendall &tau;)</h2>
+    <p>Impact weight base = <strong>{{ sensitivity.base_impact_weight }}</strong>, perturbation &Delta; = &plusmn;{{ sensitivity.delta }}:
+    &tau;(+) = <strong>{{ sensitivity.kendall_tau_plus }}</strong> (p={{ sensitivity.p_value_plus }}),
+    &tau;(-) = <strong>{{ sensitivity.kendall_tau_minus }}</strong> (p={{ sensitivity.p_value_minus }}).</p>
+  </section>
+
+  <div class="notice">
+    <strong>Responsible Use:</strong> Produced offline by ARENA using only published adversarial ML evaluation methods on authorized/public datasets.
+  </div>
+</body>
+</html>
