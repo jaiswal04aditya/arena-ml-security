@@ -24,7 +24,14 @@ def _infer_model_config(target: Target) -> ModelConfig:
             mname = "cnn"
         else:
             mname = "tfidf_logreg"
-    return ModelConfig(name=mname, epochs=2, batch_size=32, n_estimators=40, max_depth=4)
+    return ModelConfig(
+        name=mname,
+        epochs=5 if target.modality == Modality.IMAGE else 3,
+        batch_size=24,
+        learning_rate=0.005,
+        n_estimators=40,
+        max_depth=4,
+    )
 
 
 def _apply_backdoor_trigger(X: Any, modality: Modality, trigger_value: float = 1.0) -> Any:

@@ -20,8 +20,9 @@ def _infer_cfg(target: Target, **overrides: Any) -> ModelConfig:
         mname = "logreg" if target.modality == Modality.TABULAR else ("cnn" if target.modality == Modality.IMAGE else "tfidf_logreg")
     params: dict[str, Any] = {
         "name": mname,
-        "epochs": 2,
-        "batch_size": 32,
+        "epochs": 5 if target.modality == Modality.IMAGE else 3,
+        "batch_size": 24,
+        "learning_rate": 0.005,
         "n_estimators": 40,
         "max_depth": 4,
     }

@@ -39,19 +39,20 @@ from arena.search import (
 
 def _matrix(mode: str) -> list[dict[str, Any]]:
     n_tr_tab, n_te_tab = (420, 160) if mode == "fast" else (1200, 400)
-    n_tr_img, n_te_img = (180, 80) if mode == "fast" else (600, 200)
+    n_tr_img, n_te_img = (240, 100) if mode == "fast" else (600, 200)
     n_tr_txt, n_te_txt = (240, 100) if mode == "fast" else (800, 240)
-    epochs = 2 if mode == "fast" else 4
+    epochs_tab = 4 if mode == "fast" else 8
+    epochs_img = 6 if mode == "fast" else 10
     return [
-        {"modality": "tabular", "dataset": "adult", "model": "logreg", "n_tr": n_tr_tab, "n_te": n_te_tab, "epochs": epochs},
-        {"modality": "tabular", "dataset": "adult", "model": "xgboost", "n_tr": n_tr_tab, "n_te": n_te_tab, "epochs": epochs},
-        {"modality": "tabular", "dataset": "adult", "model": "mlp", "n_tr": n_tr_tab, "n_te": n_te_tab, "epochs": epochs},
-        {"modality": "tabular", "dataset": "credit_fraud", "model": "xgboost", "n_tr": n_tr_tab + 200, "n_te": n_te_tab + 80, "epochs": epochs},
-        {"modality": "tabular", "dataset": "bank_marketing", "model": "rf", "n_tr": n_tr_tab, "n_te": n_te_tab, "epochs": epochs},
-        {"modality": "image", "dataset": "fashion_mnist", "model": "resnet18", "n_tr": n_tr_img, "n_te": n_te_img, "epochs": epochs},
-        {"modality": "image", "dataset": "cifar10", "model": "small_vit", "n_tr": n_tr_img, "n_te": n_te_img, "epochs": epochs},
-        {"modality": "text", "dataset": "imdb", "model": "tfidf_logreg", "n_tr": n_tr_txt, "n_te": n_te_txt, "epochs": epochs},
-        {"modality": "text", "dataset": "ag_news", "model": "tfidf_logreg", "n_tr": n_tr_txt, "n_te": n_te_txt, "epochs": epochs},
+        {"modality": "tabular", "dataset": "adult", "model": "logreg", "n_tr": n_tr_tab, "n_te": n_te_tab, "epochs": epochs_tab, "lr": 0.003},
+        {"modality": "tabular", "dataset": "adult", "model": "xgboost", "n_tr": n_tr_tab, "n_te": n_te_tab, "epochs": epochs_tab, "lr": 0.003},
+        {"modality": "tabular", "dataset": "adult", "model": "mlp", "n_tr": n_tr_tab, "n_te": n_te_tab, "epochs": epochs_tab, "lr": 0.005},
+        {"modality": "tabular", "dataset": "credit_fraud", "model": "xgboost", "n_tr": n_tr_tab + 200, "n_te": n_te_tab + 80, "epochs": epochs_tab, "lr": 0.003},
+        {"modality": "tabular", "dataset": "bank_marketing", "model": "rf", "n_tr": n_tr_tab, "n_te": n_te_tab, "epochs": epochs_tab, "lr": 0.003},
+        {"modality": "image", "dataset": "fashion_mnist", "model": "resnet18", "n_tr": n_tr_img, "n_te": n_te_img, "epochs": epochs_img, "lr": 0.005},
+        {"modality": "image", "dataset": "cifar10", "model": "small_vit", "n_tr": n_tr_img, "n_te": n_te_img, "epochs": epochs_img + 2, "lr": 0.005},
+        {"modality": "text", "dataset": "imdb", "model": "tfidf_logreg", "n_tr": n_tr_txt, "n_te": n_te_txt, "epochs": epochs_tab, "lr": 0.003},
+        {"modality": "text", "dataset": "ag_news", "model": "tfidf_logreg", "n_tr": n_tr_txt, "n_te": n_te_txt, "epochs": epochs_tab, "lr": 0.003},
     ]
 
 
@@ -120,7 +121,8 @@ def run_all_experiments(mode: str = "fast", out_dir: Path = Path("outputs/paper"
             mcfg = ModelConfig(
                 name=m_name,
                 epochs=spec["epochs"],
-                batch_size=32,
+                batch_size=24,
+                learning_rate=spec["lr"],
                 n_estimators=40,
                 max_depth=4,
             )
