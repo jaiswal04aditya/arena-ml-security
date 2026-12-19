@@ -236,7 +236,7 @@ _REAL_TABULAR: dict[str, dict] = {
               "class_names": ["<=50K", ">50K"]},
     "credit_fraud": {"openml": {"data_id": 1597}, "drop": ["Time"], "immutable": [],
                      "positive": "1", "class_names": ["legit", "fraud"], "fraud_rate": 0.02},
-    "bank_marketing": {"openml": {"data_id": 1461}, "drop": ["V12"],
+    "bank_marketing": {"openml": {"data_id": 1461}, "drop": ["duration"],
                        "rename": {"V1": "age", "V2": "job", "V3": "marital", "V4": "education",
                                   "V5": "default", "V6": "balance", "V7": "housing", "V8": "loan",
                                   "V9": "contact", "V10": "day", "V11": "month", "V12": "duration",

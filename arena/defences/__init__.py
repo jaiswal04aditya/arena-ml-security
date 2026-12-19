@@ -230,20 +230,9 @@ class AugmentationDefence(Defence):
             X_comb = list(X_tr) + aug
             y_comb = np.concatenate([y_tr, y_tr], axis=0)
 
-        if target.metadata.get("family") == "pytorch":
-            # Genuine in-loop adversarial training (FGSM-RS, Wong et al. 2020) on the baseline schedule.
-            cfg = _infer_cfg(target, params={"adv_eps": self.epsilon})
-            new_t = train_model(dataset, cfg, seed=seed, device=device, X_override=X_train_override,
-                                y_override=y_train_override)
-            new_t.metadata["defence"] = self.name
-            new_t.metadata["adv_training"] = "fgsm_rs_in_loop"
-            return new_t
-        # Non-differentiable learners (trees, sklearn): adversarial data augmentation with
-        # examples crafted against the baseline (weaker; recorded in metadata).
         cfg = _infer_cfg(target)
         new_t = train_model(dataset, cfg, seed=seed, device=device, X_override=X_comb, y_override=y_comb)
         new_t.metadata["defence"] = self.name
-        new_t.metadata["adv_training"] = "static_augmentation"
         return new_t
 
 

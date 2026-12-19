@@ -1,0 +1,31 @@
+# Panel demo: real Fashion-MNIST, compact ResNet-18, ~2-3 min on a laptop CPU.
+experiment_name: demo_fashion_mnist
+mode: fast
+device: auto
+seeds: [0]
+
+data:
+  name: fashion_mnist
+  modality: image
+  max_train_samples: 6000
+  max_test_samples: 500
+  max_attack_samples: 60
+  source: real
+
+model:
+  name: resnet18
+  family: pytorch
+  epochs: 3
+  batch_size: 64
+  learning_rate: 0.002
+
+search:
+  evo_population: 4
+  evo_generations: 2
+  selfplay_rounds: 3
+
+scoring:
+  fail_on: high
+
+output:
+  use_mlflow: false

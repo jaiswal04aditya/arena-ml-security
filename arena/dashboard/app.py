@@ -42,11 +42,16 @@ with tab_live:
         model_choices = {
             "tabular": ["logreg", "rf", "xgboost", "mlp"],
             "image": ["cnn", "resnet18", "small_vit"],
-            "text": ["tfidf_logreg"],
+            "text": ["tfidf_logreg", "distilbert"],
         }
         model_name = st.selectbox("Model", model_choices[modality])
 
-    budget = st.slider("Bandit Query Budget", min_value=200, max_value=2000, value=600, step=100)
+    c4, c5 = st.columns(2)
+    with c4:
+        budget = st.slider("Bandit query budget", min_value=2000, max_value=40000, value=10000, step=1000)
+    with c5:
+        source = st.radio("Data", ["real", "synthetic"], horizontal=True,
+                          help="real = public dataset from data_cache/ (downloaded once); synthetic = offline smoke data")
     uploaded_model = st.file_uploader("Optional: upload sklearn/joblib model (.pkl/.joblib)", type=["pkl", "joblib"])
     uploaded_csv = st.file_uploader("Optional: upload tabular CSV data", type=["csv"])
 
@@ -70,12 +75,20 @@ with tab_live:
                     dpath = df_f.name
                 target, dataset = load_model_and_csv(mpath, dpath)
             else:
-                dcfg = DataConfig(name=ds_name, modality=modality, max_train_samples=300, max_test_samples=120, source="synthetic")
-                mcfg = ModelConfig(name=model_name, epochs=2, batch_size=32, n_estimators=30, max_depth=4)
-                dataset = load_dataset(dcfg, seed=42)
+                # Small CPU-friendly subsets so the live run finishes in a few minutes.
+                n_tr = {"tabular": 3000, "image": 3000, "text": 3000}[modality]
+                dcfg = DataConfig(name=ds_name, modality=modality, max_train_samples=n_tr, max_test_samples=300, source=source)
+                mcfg = ModelConfig(name=model_name, epochs=3, batch_size=64, learning_rate=2e-3, n_estimators=100, max_depth=6)
+                try:
+                    dataset = load_dataset(dcfg, seed=42)
+                except RuntimeError as exc:
+                    st.error(f"{exc}")
+                    st.stop()
                 target = train_model(dataset, mcfg, seed=42, device=device)
 
-            st.write(f"Loaded **{target.name}** ({dataset.modality.value}) on **{device}**.")
+            eps = {"image": 8 / 255, "tabular": 0.3, "text": 0.2}[dataset.modality.value]
+            st.write(f"Loaded **{target.name}** ({dataset.modality.value}, data: "
+                     f"{dataset.metadata.get('source', 'uploaded')}) on **{device}**; epsilon = {eps:.3f}.")
             live_events: list[dict] = []
 
             def _on_step(ev: dict) -> None:
@@ -89,13 +102,13 @@ with tab_live:
                 table_slot.dataframe(df_ev.tail(8), use_container_width=True)
 
             arms = default_arms_for_modality(dataset.modality.value)
-            bandit_out = UCBBanditSearch(arms=arms, query_budget=budget, seed=42).run(
+            bandit_out = UCBBanditSearch(arms=arms, query_budget=budget, seed=42, queries_per_sample=25).run(
                 target, dataset, on_step=_on_step
             )
             st.success(f"Bandit best: **{bandit_out['best_arm']}** -> severity **{bandit_out['best_severity']:.2f}/10**")
 
             st.write("Running Evolutionary Defence Search...")
-            evo_out = EvolutionaryDefenceSearch(population_size=5, generations=2, seed=42).run(
+            evo_out = EvolutionaryDefenceSearch(population_size=4, generations=2, seed=42, epsilon=eps).run(
                 target, dataset, device=device
             )
             df_evo = pd.DataFrame(evo_out["candidates"])
@@ -112,7 +125,7 @@ with tab_live:
             st.info(f"Recommended defence: **{evo_out['recommended']['defence_combo']}**")
 
             st.write("Running 3-round Adaptive Self-Play...")
-            sp_out = run_selfplay_arena(target, dataset, rounds=3, epsilon=0.18, seed=42, device=device)
+            sp_out = run_selfplay_arena(target, dataset, rounds=3, epsilon=eps, seed=42, device=device)
             df_sp = pd.DataFrame(sp_out["records"])
             fig_sp = px.line(
                 df_sp,

@@ -63,7 +63,7 @@ IMG_EPS = 8 / 255
 # Published clean-accuracy references for the same model family (gap reported, not hidden).
 PUBLISHED = {
     ("adult", "logreg"): 0.85, ("adult", "xgboost"): 0.87, ("adult", "mlp"): 0.85,
-    ("bank_marketing", "rf"): 0.89, ("fashion_mnist", "resnet18"): 0.93,
+    ("fashion_mnist", "resnet18"): 0.93,  # bank/fraud are macro-F1: no comparable published figure
     ("cifar10", "resnet18"): 0.93, ("cifar10", "small_vit"): 0.80,
     ("imdb", "tfidf_logreg"): 0.89, ("imdb", "distilbert"): 0.89, ("ag_news", "tfidf_logreg"): 0.92,
     ("ag_news", "distilbert"): 0.94, ("sst2", "tfidf_logreg"): 0.80,

@@ -86,7 +86,8 @@ class EvolutionaryDefenceSearch:
             return self.attack_name
         if target.modality == Modality.TEXT:
             return "textfooler"
-        return "fgsm" if target.has_gradients else "square"
+        # Multi-step PGD: single-step FGSM overstates robustness of (FGSM-)adversarially trained models.
+        return "pgd" if target.has_gradients else "square"
 
     def _eval_combo(
         self,
@@ -105,15 +106,20 @@ class EvolutionaryDefenceSearch:
         clean_m = evaluate_target(defended, dataset.X_test, dataset.y_test, dataset.primary_metric)
         latency_ms = float((time.perf_counter() - t0) * 1000.0 / max(len(dataset.X_test), 1))
 
-        # Attack defended model (use BPDA if defended wrapped non-differentiable preprocessing)
+        # Adaptive evaluation (Athalye et al., 2018; Tramer et al., 2020): a defence that hides
+        # gradients of a differentiable base model is attacked with BPDA(+EOT), never with a weaker
+        # fallback -- otherwise gradient masking wins the search.
         atk_to_run = get_attack(attack_name)
         ok, _ = atk_to_run.check_applicable(defended, dataset)
-        if not ok:
+        base = defended.metadata.get("base_target")
+        if not ok and base is not None and getattr(base, "has_gradients", False):
+            atk_to_run = get_attack("bpda_adaptive")
+        elif not ok:
             atk_to_run = get_attack("square" if defended.modality != Modality.TEXT else "textfooler")
         res = atk_to_run.run(
             defended,
             dataset,
-            AttackBudget(epsilon=self.epsilon, max_queries=220, steps=5, seed=self.seed),
+            AttackBudget(epsilon=self.epsilon, max_queries=10**6, steps=10, seed=self.seed),
         )
         ca_def = float(clean_m["primary"])
         ra_def = float(res.robust_metric) if res.status == "ok" else ca_def
@@ -151,7 +157,7 @@ class EvolutionaryDefenceSearch:
         base_res = atk.run(
             base_target,
             dataset,
-            AttackBudget(epsilon=self.epsilon, max_queries=220, steps=5, seed=self.seed),
+            AttackBudget(epsilon=self.epsilon, max_queries=10**6, steps=10, seed=self.seed),
         )
         ra_base = float(base_res.robust_metric) if base_res.status == "ok" else ca_base
 

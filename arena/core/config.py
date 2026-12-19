@@ -160,6 +160,9 @@ class SearchConfig(BaseModel):
     evo_population: int = 8
     evo_generations: int = 4
     selfplay_rounds: int = 3
+    # Arena/defence-search budget; None = modality standard (image 8/255 L-inf, tabular 0.3 sigma,
+    # text 20% of words). A fixed epsilon across modalities would be meaningless.
+    epsilon: float | None = None
     poison_rates: list[float] = Field(default_factory=lambda: [0.01, 0.05, 0.10])
     bootstrap_n: int = 500
 

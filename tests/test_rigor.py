@@ -86,3 +86,11 @@ def test_dataset_provenance_recorded() -> None:
     ds = load_dataset(DataConfig(name="adult", modality="tabular", source="synthetic",
                                  max_train_samples=100, max_test_samples=50), seed=0)
     assert ds.metadata["source"] == "synthetic"
+
+
+@pytest.mark.parametrize("name", ["augmentation", "adversarial_training", "input_preprocessing",
+                                  "randomized_smoothing", "loss_poison_filter", "spectral_signatures"])
+def test_every_defence_applies_to_torch_image_model(image_setup, name) -> None:
+    ds, target = image_setup
+    d = compose_defences([name], target, ds, seed=0)
+    assert d.predict_proba(ds.X_test[:4]).shape == (4, ds.num_classes)

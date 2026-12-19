@@ -243,18 +243,22 @@ def run_defend_and_arena(cfg: ArenaConfig, seed: int | None = None) -> dict[str,
     set_global_seed(s)
     dataset = load_dataset(cfg.data, seed=s)
     base_target = train_model(dataset, cfg.model, seed=s, device=device)
+    eps = cfg.search.epsilon
+    if eps is None:
+        eps = {"image": 8 / 255, "tabular": 0.3, "text": 0.2}[dataset.modality.value]
 
     evo = EvolutionaryDefenceSearch(
         population_size=cfg.search.evo_population,
         generations=cfg.search.evo_generations,
         seed=s,
+        epsilon=eps,
     ).run(base_target, dataset, device=device)
 
     sp = run_selfplay_arena(
         base_target,
         dataset,
         rounds=cfg.search.selfplay_rounds,
-        epsilon=0.28,
+        epsilon=eps,
         seed=s,
         device=device,
     )
