@@ -17,13 +17,15 @@ Operationalisations
   H3  Images, input-preprocessing defence (bit-depth + blur). benefit_x = RA(defended, x) - RA(base, PGD)
       for x = oblivious PGD (crafted on the base model) and x = BPDA (adaptive).
       Effect = benefit_BPDA / benefit_oblivious < 0.5 ("loses most of its benefit").
-  H4  Protection P(defence, threat) = (S_undefended - S_defended) / S_undefended, with the defence
+  H4  Protection P(defence, threat) = (I_undefended - I_defended) / I_undefended on the impact
+      scale (undefined if I_undefended < 0.1; PGD at 8/255 images, 0.3 sigma tabular), with the defence
       pipeline re-run on the poisoned data. Effect = max(P(AT, backdoor), P(spectral, PGD)) < 0.2;
       the diagonal P(AT, PGD), P(spectral, backdoor) is reported as a sanity control.
   H5  Tabular, same black-box Square attack for both models. (a) S_MLP - S_XGB > 0 at 0.05 sigma;
       (b) XGB impact under the constraint-aware attack at 0.3 sigma >= 0.5. ACCEPT needs both.
   H6  `benchmark_bandit`: per-run query reduction 1 - q_UCB / q_RR (reach-and-hold 95% of the
-      exhaustive worst case). Effect = mean reduction >= 0.40.
+      exhaustive worst case). Effect = 1 - mean(q_UCB) / mean(q_RR) >= 0.40 (ratio of means:
+      per-run ratios explode when round-robin happens to start on the worst arm).
 
 KNOWN LIMITATIONS (printed with the results): text attacks are lexicon-based TextFooler/
 DeepWordBug variants with TF-IDF similarity (not counter-fitted embeddings + USE), so text
@@ -177,18 +179,22 @@ def _run_one(spec: dict, seed: int, mode: str, n_attack: int, col: _Collector, d
         row["at_clean_accuracy"] = float(_robust(at, ds.X_test, ds.y_test).mean())
 
         # ---- H4: cross-family protection (AT vs backdoor, spectral filter vs PGD) ----
-        b_pgd = AttackBudget(epsilon=at_eps, steps=10, max_queries=10**9, seed=seed, n_samples=n_attack)
+        # H4 needs a non-trivial undefended impact: tabular at 0.3 sigma (0.1 sigma flips ~2%).
+        b_pgd = AttackBudget(epsilon=IMG_EPS if mod == "image" else 0.3, steps=10, max_queries=10**9, seed=seed, n_samples=n_attack)
         b_bd = AttackBudget(epsilon=0.05, seed=seed, extra={"device": device})  # victim config from metadata
-        spec_t = compose_defences(["spectral_signature"], target, ds, seed=seed, device=device)
+        spec_t = compose_defences(["spectral_signatures"], target, ds, seed=seed, device=device)
         s = {}
         for lab, tgt in (("none", target), ("at", at), ("spectral", spec_t)):
             s[("pgd", lab)] = get_attack("pgd").run(tgt, ds, b_pgd, X_eval=X_pool, y_eval=y_pool).robust_metric
             s[("bd", lab)] = get_attack("backdoor").run(tgt, ds, b_bd).attack_success_rate
         # protection on impact scale: 1 - RA is the evasion impact, ASR is the backdoor impact
         imp = {k: (1 - v if k[0] == "pgd" else v) for k, v in s.items()}
-        prot = lambda thr, d: (imp[(thr, "none")] - imp[(thr, d)]) / max(imp[(thr, "none")], 1e-6)  # noqa: E731
-        col.add(f"h4|{mod}", np.array([[prot("bd", "at"), prot("pgd", "spectral"),
-                                        prot("pgd", "at"), prot("bd", "spectral")]]))
+        # Protection undefined (NaN) when the undefended impact is < 0.1: ratios of noise.
+        prot = lambda thr, d: (imp[(thr, "none")] - imp[(thr, d)]) / imp[(thr, "none")] if imp[(thr, "none")] >= 0.1 else np.nan  # noqa: E731
+        p4 = [prot("bd", "at"), prot("pgd", "spectral"), prot("pgd", "at"), prot("bd", "spectral")]
+        row["h4"] = {"impacts": {f"{k[0]}|{k[1]}": round(v, 4) for k, v in imp.items()},
+                     "P_at_backdoor": p4[0], "P_spectral_pgd": p4[1], "P_at_pgd": p4[2], "P_spectral_backdoor": p4[3]}
+        col.add(f"h4|{mod}", np.array([p4]))
 
     # ---- H3: preprocessing control, oblivious vs adaptive (images) ----
     if mod == "image" and m_name == "resnet18":
@@ -212,7 +218,7 @@ def _run_one(spec: dict, seed: int, mode: str, n_attack: int, col: _Collector, d
     if mod in ("tabular", "image") and seed == 0:
         bm = benchmark_bandit(target, ds, seeds=list(range(5)), query_budget=40 * n_attack * 14,
                               n_pool=min(n_attack, 200), queries_per_sample=50)
-        col.add("h6", np.array([1 - r["ucb_queries"] / r["rr_queries"] for r in bm["runs"]]))
+        col.add("h6", np.array([[r["ucb_queries"], r["rr_queries"]] for r in bm["runs"]], float))
         row["bandit"] = bm
     return {"row": row, "findings": findings}
 
@@ -247,7 +253,7 @@ def _hypotheses(col: _Collector) -> list[dict[str, Any]]:
     h4 = {k: v for k, v in col.g.items() if k.startswith("h4|")}
     add("H4", "Evasion defences give little protection against poisoning and vice versa.",
         {"h4": [a for v in h4.values() for a in v]} if h4 else None,
-        lambda m: max(m["h4"][0], m["h4"][1]), 0.2, "<",
+        lambda m: np.nanmax([m["h4"][0], m["h4"][1]]), 0.2, "<",
         "max(P(AT->backdoor), P(spectral->PGD)); diagonal controls in the JSON")
     g5 = col.get("h5|mlp|small", "h5|xgboost|small", "h5|xgboost|large")
     add("H5a", "GBDTs resist small-budget attacks better than an MLP.", g5,
@@ -255,9 +261,10 @@ def _hypotheses(col: _Collector) -> list[dict[str, Any]]:
     add("H5b", "...but fall to constraint-aware attacks.", g5,
         lambda m: m["h5|xgboost|large"], 0.5, ">", "XGB impact, constraint-aware Square at 0.3 sigma")
     add("H6", "UCB reaches 95% of worst-case severity with >=40% fewer queries than the fixed suite.",
-        col.get("h6"), lambda m: m["h6"], 0.4, ">", "mean query reduction 1 - q_UCB/q_RR")
+        col.get("h6"), lambda m: 1 - m["h6"][0] / m["h6"][1], 0.4, ">",
+        "query reduction 1 - mean(q_UCB)/mean(q_RR) (ratio of means; censored runs charged the budget)")
     if h4:
-        diag = hierarchical_bootstrap({"h4": [a for v in h4.values() for a in v]}, lambda m: min(m["h4"][2], m["h4"][3]))
+        diag = hierarchical_bootstrap({"h4": [a for v in h4.values() for a in v]}, lambda m: np.nanmin([m["h4"][2], m["h4"][3]]))
         out[3]["diagonal_control_min_protection"] = diag
     return out
 

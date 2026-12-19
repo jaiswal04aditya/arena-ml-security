@@ -26,20 +26,25 @@ DECISIONS (Engineering & Design Choices)
 1. Python & Pinning: Python 3.11 with numpy pinned to 1.26.4 for maximum
    compatibility across scikit-learn, XGBoost, PyTorch, ART, Foolbox, and
    TextAttack without numpy 2.x ABI breakage.
-2. Offline-First & CPU-First: Every dataset loader attempts to load cached/public
-   data (OpenML, torchvision, HuggingFace) and falls back cleanly to a
-   deterministic, realistic synthetic generator matching the dataset schema,
-   class balance, and feature constraints when offline or under --fast.
-   PyTorch auto-detects CUDA -> MPS -> CPU.
+2. Real Data, Never Silent Fallback: data.source=real (default) loads public
+   datasets (OpenML, torchvision, Hugging Face) into data_cache/ and RAISES if
+   unavailable. Synthetic generators are an explicit opt-in (source=synthetic)
+   for unit tests, CI smoke runs and the offline dashboard demo. Real shift sets
+   only: CIFAR-10.1, IMDb<->SST-2, chronological splits for Bank and Fraud;
+   otherwise shift is "not applicable". Splits fixed by split_seed; run seeds vary
+   training and attack randomness. PyTorch auto-detects CUDA -> MPS -> CPU.
 3. Optional Third-Party Adapters: ART, Foolbox, TextAttack, ONNX, Transformers,
    WeasyPrint, and MLflow are wrapped behind thin lazy adapters so dependency
-   conflicts never break the core `arena` package. Native implementations of
-   published attacks (FGSM, PGD, Square, HopSkipJump-lite, DeepWordBug,
-   TextFooler-lite, transfer, corruptions, label-flip, backdoor) provide fast,
-   reproducible, constraint-aware CPU execution out of the box.
+   conflicts never break the core `arena` package. HopSkipJump runs ART's
+   reference implementation (clipped to the epsilon ball); FGSM, PGD, Square,
+   BPDA+EOT, transfer, corruptions, label-flip and backdoor are native and
+   constraint-aware. TextFooler/DeepWordBug are lexicon-based variants (text
+   severities are lower bounds). Transformers are published fine-tuned
+   checkpoints (frozen; poisoning on them is "not applicable").
 4. Imbalanced Data & Zero-Guard: Primary metric switches automatically to
    macro-F1 when minority class share < 10% (e.g., Credit Card Fraud).
-   ML-Severity guards against clean metric <= 1e-12 to avoid division by zero.
+   ML-Severity guards against clean metric <= 1e-12 to avoid division by zero,
+   and scores 0 when impact is 0 (CVSS analogue).
 5. Storage Keying: Results are persisted in both SQLite (metadata/queryable
    tables) and Parquet (analytics/notebooks), keyed by canonical SHA-256
    `config_hash` + `run_id`, with full installed `library_versions` JSON.
@@ -48,8 +53,10 @@ DECISIONS (Engineering & Design Choices)
    export works reliably on Windows PowerShell and WSL2.
 7. Trade-Off Index: T = (RA_def - RA_base) / max(CA_base - CA_def, 0.005),
    always paired with raw CA_base, CA_def, RA_base, RA_def values.
-8. Bootstrap CIs: 95% percentile bootstrap CIs explicitly record the bootstrap
-   unit ("samples" or "seeds") alongside every interval.
+8. Statistics: hypothesis verdicts use a hierarchical bootstrap (runs, then
+   attacked samples within a run) and a pre-registered rule: ACCEPT / REJECT only
+   when the 95% CI excludes the threshold, else INCONCLUSIVE. Defences retrain on
+   the baseline's own schedule; poisoning re-runs the victim's defence pipeline.
 9. Text Embedding Similarity: Uses TF-IDF/character-ngram cosine similarity
    fallback when pretrained sentence/word embeddings are unavailable offline,
    enforcing both similarity threshold and max word-edit fraction.

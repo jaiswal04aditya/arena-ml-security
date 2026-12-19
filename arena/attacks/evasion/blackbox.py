@@ -235,14 +235,20 @@ class HopSkipJumpAttack(Attack):
         if len(X_sub) == 0:
             return self.not_applicable(target, budget, "No initially correct samples to attack.")
 
-        X_orig = np.asarray(X_sub, dtype=np.float32)
-        eps_vec = budget.epsilon * _feature_scale(dataset, X_orig)
+        X_orig = np.asarray(X_sub, dtype=np.float64)
+        scale = _feature_scale(dataset, X_orig)
+        eps_vec = budget.epsilon * scale
+        # HSJ runs in standardised space (z = (x - mu) / sigma) so its L-inf geometry matches the
+        # per-feature epsilon ball; for [0, 1] images mu = 0 and sigma = 1 (identity).
+        mu = np.zeros_like(scale) if target.modality == Modality.IMAGE else np.mean(dataset.X_train, axis=0, keepdims=True)
+        to_x = lambda Z: Z.astype(np.float64) * scale + mu  # noqa: E731
+        Z = ((X_orig - mu) / scale).astype(np.float32)
         cons = target.constraints
-        lo = float(np.min(cons.clip_min)) if cons.clip_min is not None else float(X_orig.min())
-        hi = float(np.max(cons.clip_max)) if cons.clip_max is not None else float(X_orig.max())
+        lo = float(np.min((np.asarray(cons.clip_min) - mu) / scale)) if cons.clip_min is not None else float(Z.min())
+        hi = float(np.max((np.asarray(cons.clip_max) - mu) / scale)) if cons.clip_max is not None else float(Z.max())
         clf = BlackBoxClassifier(
-            lambda X: np.eye(target.num_classes)[target.predict(X)],  # label-only oracle
-            input_shape=X_orig.shape[1:], nb_classes=target.num_classes, clip_values=(lo, hi),
+            lambda Zq: np.eye(target.num_classes)[target.predict(to_x(Zq))],  # label-only oracle
+            input_shape=Z.shape[1:], nb_classes=target.num_classes, clip_values=(lo, hi),
         )
         # ART's per-iteration cost is ~max_eval + boundary search; keep total within budget.
         per_sample = max(1, budget.max_queries // max(len(X_orig), 1))
@@ -252,13 +258,13 @@ class HopSkipJumpAttack(Attack):
             init_eval=min(max_eval, 25), init_size=50, verbose=False,
         )
         np.random.seed(budget.seed)  # ART draws from the global NumPy RNG
-        X_hsj = attack.generate(X_orig.copy())
-        delta = np.clip(X_hsj.astype(np.float64) - X_orig, -eps_vec, eps_vec)
+        X_hsj = to_x(attack.generate(Z.copy()))
+        delta = np.clip(X_hsj - X_orig, -eps_vec, eps_vec)
         X_adv, valid = _project(target, X_orig + delta, X_orig)
         return _eval_evasion(
             self, target, dataset, X_orig, X_adv, y_sub, budget, q_start, t0, valid,
             extra={"backend": "art.HopSkipJump", "max_eval": max_eval,
-                   "mean_unclipped_linf": float(np.mean(np.max(np.abs(X_hsj - X_orig).reshape(len(X_orig), -1), axis=1)))},
+                   "mean_unclipped_linf_std_units": float(np.mean(np.max(np.abs((X_hsj - X_orig) / scale).reshape(len(X_orig), -1), axis=1)))},
         )
 
 

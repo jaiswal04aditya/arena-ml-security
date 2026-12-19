@@ -96,9 +96,14 @@ def _load_real_images(name: str, cache_dir: str) -> tuple:
         for part in ("data", "labels"):
             fp = d / f"cifar10.1_v6_{part}.npy"
             if not fp.exists():
+                import ssl
                 import urllib.request
 
-                urllib.request.urlretrieve(_CIFAR101_URL.format(part), fp)
+                import certifi
+
+                ctx = ssl.create_default_context(cafile=certifi.where())
+                with urllib.request.urlopen(_CIFAR101_URL.format(part), context=ctx, timeout=120) as r:
+                    fp.write_bytes(r.read())
         X_s = f(np.load(d / "cifar10.1_v6_data.npy"))
         y_s = np.load(d / "cifar10.1_v6_labels.npy").astype(int)
         classes = ["airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck"]

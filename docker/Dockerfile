@@ -12,7 +12,8 @@ COPY configs ./configs
 COPY scripts ./scripts
 
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -e ".[dev,dashboard,notebook]"
+    pip install --no-cache-dir torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu && \
+    pip install --no-cache-dir -e ".[text,dev,dashboard,notebook]"
 
 EXPOSE 8501
 
