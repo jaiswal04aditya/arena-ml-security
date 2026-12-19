@@ -1,0 +1,56 @@
+experiment_name: tabular_adult
+mode: fast
+device: auto
+seeds: [42, 43, 44]
+
+data:
+  name: adult
+  modality: tabular
+  max_train_samples: 800
+  max_test_samples: 300
+  max_attack_samples: 60
+  allow_download: false
+
+model:
+  name: logreg
+  family: sklearn
+  params:
+    max_iter: 500
+    C: 1.0
+
+attacks:
+  - name: fgsm
+    family: evasion
+    access: white-box
+    epsilons: [0.05, 0.1, 0.2]
+  - name: hopskipjump
+    family: evasion
+    access: black-box
+    epsilons: [0.1, 0.25]
+  - name: corruption
+    family: corruption
+    access: environmental
+    epsilons: [0.05, 0.15]
+  - name: shift
+    family: shift
+    access: environmental
+    epsilons: [0.1]
+  - name: label_flip
+    family: poisoning
+    access: data
+    epsilons: [0.01, 0.05, 0.10]
+
+scoring:
+  impact_weight: 0.7
+  exploitability_weight: 0.3
+  sensitivity_delta: 0.1
+  fail_on: high
+
+output:
+  dir: outputs
+  db_path: outputs/arena_results.db
+  parquet_dir: outputs/parquet
+  models_dir: outputs/models
+  reports_dir: outputs/reports
+  mlflow_dir: mlruns
+  use_mlflow: false

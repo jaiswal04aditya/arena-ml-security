@@ -1,0 +1,208 @@
+"""Model trainers for tabular classifiers (sklearn, XGBoost, PyTorch MLP)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.neural_network import MLPClassifier
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+
+from arena.core.config import ModelConfig
+from arena.core.target import PyTorchTarget, SklearnTarget, Target, XGBoostTarget
+from arena.data.base import DatasetBundle
+
+
+def _build_torch_mlp(input_dim: int, num_classes: int, hidden_dims: list[int]) -> Any:
+    import torch.nn as nn
+
+    layers: list[nn.Module] = []
+    prev = input_dim
+    for h in hidden_dims:
+        layers.append(nn.Linear(prev, h))
+        layers.append(nn.ReLU())
+        prev = h
+    layers.append(nn.Linear(prev, num_classes))
+    return nn.Sequential(*layers)
+
+
+def train_tabular_model(
+    dataset: DatasetBundle,
+    config: ModelConfig,
+    seed: int = 42,
+    device: str = "cpu",
+    X_override: np.ndarray | None = None,
+    y_override: np.ndarray | None = None,
+) -> Target:
+    """Train a tabular baseline classifier and wrap it as a Target."""
+    X_train = np.asarray(dataset.X_train if X_override is None else X_override, dtype=np.float64)
+    y_train = np.asarray(dataset.y_train if y_override is None else y_override, dtype=int)
+    name = config.name.lower()
+
+    if name in ("logreg", "logistic_regression", "lr"):
+        pipe = Pipeline(
+            [
+                ("scaler", StandardScaler()),
+                (
+                    "clf",
+                    LogisticRegression(
+                        max_iter=int(config.params.get("max_iter", 500)),
+                        C=float(config.params.get("C", 1.0)),
+                        class_weight="balanced" if dataset.is_imbalanced else None,
+                        random_state=seed,
+                    ),
+                ),
+            ]
+        )
+        pipe.fit(X_train, y_train)
+        return SklearnTarget(
+            pipe,
+            modality=dataset.modality,
+            num_classes=dataset.num_classes,
+            constraints=dataset.constraints,
+            name=f"{dataset.name}_logreg",
+            metadata={"family": "sklearn", "model_name": "logreg"},
+        )
+
+    if name in ("rf", "random_forest"):
+        clf = RandomForestClassifier(
+            n_estimators=int(config.n_estimators),
+            max_depth=int(config.max_depth) if config.max_depth > 0 else None,
+            class_weight="balanced" if dataset.is_imbalanced else None,
+            random_state=seed,
+            n_jobs=1,
+        )
+        clf.fit(X_train, y_train)
+        return SklearnTarget(
+            clf,
+            modality=dataset.modality,
+            num_classes=dataset.num_classes,
+            constraints=dataset.constraints,
+            name=f"{dataset.name}_rf",
+            metadata={"family": "sklearn", "model_name": "rf"},
+        )
+
+    if name in ("xgb", "xgboost"):
+        import xgboost as xgb
+
+        # Compute scale_pos_weight for imbalanced binary tasks
+        scale_pos = 1.0
+        if dataset.is_imbalanced and dataset.num_classes == 2:
+            n_pos = max(int(np.sum(y_train == 1)), 1)
+            n_neg = max(int(np.sum(y_train == 0)), 1)
+            scale_pos = float(n_neg / n_pos)
+
+        clf = xgb.XGBClassifier(
+            n_estimators=int(config.n_estimators),
+            max_depth=int(config.max_depth),
+            learning_rate=float(config.params.get("learning_rate", 0.1)),
+            subsample=0.9,
+            colsample_bytree=0.9,
+            scale_pos_weight=scale_pos,
+            eval_metric="logloss",
+            random_state=seed,
+            n_jobs=1,
+            verbosity=0,
+        )
+        clf.fit(X_train.astype(np.float32), y_train)
+        return XGBoostTarget(
+            clf,
+            modality=dataset.modality,
+            num_classes=dataset.num_classes,
+            constraints=dataset.constraints,
+            name=f"{dataset.name}_xgboost",
+            metadata={"family": "xgboost", "model_name": "xgboost"},
+        )
+
+    if name in ("mlp_sklearn",):
+        pipe = Pipeline(
+            [
+                ("scaler", StandardScaler()),
+                (
+                    "clf",
+                    MLPClassifier(
+                        hidden_layer_sizes=tuple(config.hidden_dims),
+                        max_iter=int(config.params.get("max_iter", 200)),
+                        random_state=seed,
+                    ),
+                ),
+            ]
+        )
+        pipe.fit(X_train, y_train)
+        return SklearnTarget(
+            pipe,
+            modality=dataset.modality,
+            num_classes=dataset.num_classes,
+            constraints=dataset.constraints,
+            name=f"{dataset.name}_mlp_sklearn",
+            metadata={"family": "sklearn", "model_name": "mlp_sklearn"},
+        )
+
+    if name in ("mlp", "torch_mlp"):
+        try:
+            import torch
+            import torch.nn as nn
+            from torch.utils.data import DataLoader, TensorDataset
+        except ImportError:
+            # Graceful fallback to sklearn MLP if torch extra not installed
+            fallback_cfg = config.model_copy(update={"name": "mlp_sklearn"})
+            return train_tabular_model(dataset, fallback_cfg, seed, device, X_override, y_override)
+
+        scaler = StandardScaler().fit(X_train)
+        mean = scaler.mean_.astype(np.float32)
+        scale = np.where(scaler.scale_ < 1e-12, 1.0, scaler.scale_).astype(np.float32)
+
+        class ScaledMLP(nn.Module):
+            """MLP with embedded train-only standardization so gradients flow in raw space."""
+
+            def __init__(self, net: nn.Module, mu: np.ndarray, sd: np.ndarray) -> None:
+                super().__init__()
+                self.register_buffer("mu", torch.from_numpy(mu))
+                self.register_buffer("sd", torch.from_numpy(sd))
+                self.net = net
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                return self.net((x - self.mu) / self.sd)
+
+        net = _build_torch_mlp(X_train.shape[1], dataset.num_classes, config.hidden_dims)
+        model = ScaledMLP(net, mean, scale).to(device)
+        opt = torch.optim.Adam(model.parameters(), lr=float(config.learning_rate))
+
+        # Class weighting for imbalanced data
+        weight = None
+        if dataset.is_imbalanced:
+            counts = np.bincount(y_train, minlength=dataset.num_classes).astype(np.float32)
+            counts = np.maximum(counts, 1.0)
+            w = counts.sum() / (dataset.num_classes * counts)
+            weight = torch.from_numpy(w).to(device)
+        criterion = nn.CrossEntropyLoss(weight=weight)
+
+        ds = TensorDataset(
+            torch.from_numpy(X_train.astype(np.float32)),
+            torch.from_numpy(y_train.astype(np.int64)),
+        )
+        loader = DataLoader(ds, batch_size=max(16, int(config.batch_size)), shuffle=True)
+        model.train()
+        epochs = max(1, int(config.epochs))
+        for _ in range(epochs):
+            for bx, by in loader:
+                bx, by = bx.to(device), by.to(device)
+                opt.zero_grad()
+                loss = criterion(model(bx), by)
+                loss.backward()
+                opt.step()
+        model.eval()
+        return PyTorchTarget(
+            model,
+            modality=dataset.modality,
+            num_classes=dataset.num_classes,
+            constraints=dataset.constraints,
+            device=device,
+            name=f"{dataset.name}_mlp",
+            metadata={"family": "pytorch", "model_name": "mlp"},
+        )
+
+    raise ValueError(f"Unsupported tabular model: {config.name}")
