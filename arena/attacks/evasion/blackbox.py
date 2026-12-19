@@ -103,7 +103,10 @@ def _word_edit_ratio(orig: str, adv: str) -> float:
 
 
 class SquareAttack(Attack):
-    """Score-based L-inf random search (Andriushchenko et al., 2020)."""
+    """Square Attack, L-inf (Andriushchenko et al., 2020): score-based square-window random search.
+
+    Simplified p-schedule (window side shrinks 0.85x per iteration); iterations = query budget / n.
+    """
 
     name = "square"
     family = "evasion"
@@ -130,7 +133,7 @@ class SquareAttack(Attack):
         q_start = target.query_counter.total_queries
         if X_eval is None or y_eval is None:
             X_sub, y_sub, _ = select_attack_subset(
-                target, dataset.X_test, dataset.y_test, max_samples=50, seed=budget.seed
+                target, dataset.X_test, dataset.y_test, max_samples=budget.n_samples, seed=budget.seed
             )
         else:
             X_sub, y_sub = np.asarray(X_eval), np.asarray(y_eval, dtype=int)
@@ -147,7 +150,7 @@ class SquareAttack(Attack):
         idx = np.arange(len(y_sub))
         best_p_true = probs_best[idx, y_sub]
 
-        n_iters = max(4, min(budget.steps, max(1, budget.max_queries // max(len(X_orig), 1))))
+        n_iters = max(4, budget.max_queries // max(len(X_orig), 1))
         for it in range(n_iters):
             if target.query_counter.total_queries - q_start >= budget.max_queries:
                 break
@@ -183,7 +186,13 @@ class SquareAttack(Attack):
 
 
 class HopSkipJumpAttack(Attack):
-    """Constraint-aware decision-based random-direction search (Chen et al., 2020 lite)."""
+    """HopSkipJump (Chen, Jordan & Wainwright, 2020), label-only, via ART's reference implementation.
+
+    HSJ minimises perturbation size; to fit ARENA's fixed-epsilon threat model the result is
+    clipped into the per-feature epsilon ball and projected onto domain constraints, so a sample
+    counts as broken only if it is still misclassified INSIDE the threat model.
+    Requires `adversarial-robustness-toolbox` (isolated here); otherwise "not applicable".
+    """
 
     name = "hopskipjump"
     family = "evasion"
@@ -193,6 +202,13 @@ class HopSkipJumpAttack(Attack):
     k_score = 0.90  # label-only black-box access
     c_score = 0.60  # more queries than white-box
     v_score = 0.85
+
+    def check_applicable(self, target: Target, dataset: DatasetBundle) -> tuple[bool, str]:
+        try:
+            import art  # noqa: F401
+        except ImportError:
+            return False, "hopskipjump needs adversarial-robustness-toolbox (pip install arena[attacks])."
+        return super().check_applicable(target, dataset)
 
     def run(
         self,
@@ -205,50 +221,45 @@ class HopSkipJumpAttack(Attack):
         ok, reason = self.check_applicable(target, dataset)
         if not ok:
             return self.not_applicable(target, budget, reason)
+        from art.attacks.evasion import HopSkipJump
+        from art.estimators.classification import BlackBoxClassifier
 
         t0 = time.perf_counter()
         q_start = target.query_counter.total_queries
         if X_eval is None or y_eval is None:
             X_sub, y_sub, _ = select_attack_subset(
-                target, dataset.X_test, dataset.y_test, max_samples=50, seed=budget.seed
+                target, dataset.X_test, dataset.y_test, max_samples=budget.n_samples, seed=budget.seed
             )
         else:
             X_sub, y_sub = np.asarray(X_eval), np.asarray(y_eval, dtype=int)
         if len(X_sub) == 0:
             return self.not_applicable(target, budget, "No initially correct samples to attack.")
 
-        rng = np.random.default_rng(budget.seed)
-        X_orig = np.asarray(X_sub, dtype=np.float64)
-        scale = _feature_scale(dataset, X_orig)
-        eps_vec = budget.epsilon * scale
-
-        X_adv = X_orig.copy()
-        still_correct = np.ones(len(X_orig), dtype=bool)
-        n_trials = max(4, min(budget.steps * 2, max(1, budget.max_queries // max(len(X_orig), 1))))
-
-        for _ in range(n_trials):
-            if not np.any(still_correct):
-                break
-            if target.query_counter.total_queries - q_start >= budget.max_queries:
-                break
-            active_idx = np.where(still_correct)[0]
-            noise = rng.choice([-1.0, 0.0, 1.0], size=(len(active_idx),) + X_orig.shape[1:])
-            if target.modality == Modality.TABULAR:
-                # Tabular-aware: push slightly beyond epsilon on mutable features for tree boundaries
-                mag = rng.uniform(0.6, 1.0, size=(len(active_idx), X_orig.shape[1])) * eps_vec * 1.4
-            else:
-                mag = rng.uniform(0.5, 1.0, size=noise.shape) * eps_vec
-            cand = X_orig[active_idx] + noise * mag
-            cand, _ = _project(target, cand, X_orig[active_idx])
-            preds = target.predict(cand)
-            flipped = preds != y_sub[active_idx]
-            if np.any(flipped):
-                hit_indices = active_idx[flipped]
-                X_adv[hit_indices] = cand[flipped]
-                still_correct[hit_indices] = False
-
-        X_adv, valid = _project(target, X_adv, X_orig)
-        return _eval_evasion(self, target, dataset, X_orig, X_adv, y_sub, budget, q_start, t0, valid)
+        X_orig = np.asarray(X_sub, dtype=np.float32)
+        eps_vec = budget.epsilon * _feature_scale(dataset, X_orig)
+        cons = target.constraints
+        lo = float(np.min(cons.clip_min)) if cons.clip_min is not None else float(X_orig.min())
+        hi = float(np.max(cons.clip_max)) if cons.clip_max is not None else float(X_orig.max())
+        clf = BlackBoxClassifier(
+            lambda X: np.eye(target.num_classes)[target.predict(X)],  # label-only oracle
+            input_shape=X_orig.shape[1:], nb_classes=target.num_classes, clip_values=(lo, hi),
+        )
+        # ART's per-iteration cost is ~max_eval + boundary search; keep total within budget.
+        per_sample = max(1, budget.max_queries // max(len(X_orig), 1))
+        max_eval = int(np.clip(per_sample // 4, 10, 100))
+        attack = HopSkipJump(
+            clf, norm=np.inf, max_iter=max(1, per_sample // (max_eval + 25)), max_eval=max_eval,
+            init_eval=min(max_eval, 25), init_size=50, verbose=False,
+        )
+        np.random.seed(budget.seed)  # ART draws from the global NumPy RNG
+        X_hsj = attack.generate(X_orig.copy())
+        delta = np.clip(X_hsj.astype(np.float64) - X_orig, -eps_vec, eps_vec)
+        X_adv, valid = _project(target, X_orig + delta, X_orig)
+        return _eval_evasion(
+            self, target, dataset, X_orig, X_adv, y_sub, budget, q_start, t0, valid,
+            extra={"backend": "art.HopSkipJump", "max_eval": max_eval,
+                   "mean_unclipped_linf": float(np.mean(np.max(np.abs(X_hsj - X_orig).reshape(len(X_orig), -1), axis=1)))},
+        )
 
 
 class TransferAttack(Attack):
@@ -279,7 +290,7 @@ class TransferAttack(Attack):
         q_start = target.query_counter.total_queries
         if X_eval is None or y_eval is None:
             X_sub, y_sub, _ = select_attack_subset(
-                target, dataset.X_test, dataset.y_test, max_samples=60, seed=budget.seed
+                target, dataset.X_test, dataset.y_test, max_samples=budget.n_samples, seed=budget.seed
             )
         else:
             X_sub, y_sub = np.asarray(X_eval), np.asarray(y_eval, dtype=int)
@@ -335,7 +346,7 @@ class TextFoolerAttack(Attack):
         q_start = target.query_counter.total_queries
         if X_eval is None or y_eval is None:
             X_sub, y_sub, _ = select_attack_subset(
-                target, dataset.X_test, dataset.y_test, max_samples=50, seed=budget.seed
+                target, dataset.X_test, dataset.y_test, max_samples=budget.n_samples, seed=budget.seed
             )
         else:
             X_sub, y_sub = list(X_eval), np.asarray(y_eval, dtype=int)
@@ -440,7 +451,7 @@ class DeepWordBugAttack(Attack):
         q_start = target.query_counter.total_queries
         if X_eval is None or y_eval is None:
             X_sub, y_sub, _ = select_attack_subset(
-                target, dataset.X_test, dataset.y_test, max_samples=50, seed=budget.seed
+                target, dataset.X_test, dataset.y_test, max_samples=budget.n_samples, seed=budget.seed
             )
         else:
             X_sub, y_sub = list(X_eval), np.asarray(y_eval, dtype=int)

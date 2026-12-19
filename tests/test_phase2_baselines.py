@@ -14,7 +14,7 @@ from arena.models import train_model
 def test_tabular_adult_and_imbalanced_fraud_baselines() -> None:
     # Adult (balanced binary)
     d_adult = load_dataset(
-        DataConfig(name="adult", modality="tabular", max_train_samples=500, max_test_samples=200),
+        DataConfig(name="adult", modality="tabular", max_train_samples=500, max_test_samples=200, source="synthetic"),
         seed=42,
     )
     assert d_adult.primary_metric == "accuracy"
@@ -24,7 +24,7 @@ def test_tabular_adult_and_imbalanced_fraud_baselines() -> None:
 
     # Credit fraud (heavily imbalanced -> auto macro-F1)
     d_fraud = load_dataset(
-        DataConfig(name="credit_fraud", modality="tabular", max_train_samples=600, max_test_samples=250, imbalanced=True),
+        DataConfig(name="credit_fraud", modality="tabular", max_train_samples=600, max_test_samples=250, imbalanced=True, source="synthetic"),
         seed=42,
     )
     assert d_fraud.is_imbalanced is True
@@ -35,7 +35,7 @@ def test_tabular_adult_and_imbalanced_fraud_baselines() -> None:
 
     # Bank marketing (temporal shift split present)
     d_bank = load_dataset(
-        DataConfig(name="bank_marketing", modality="tabular", max_train_samples=400, max_test_samples=160),
+        DataConfig(name="bank_marketing", modality="tabular", max_train_samples=400, max_test_samples=160, source="synthetic"),
         seed=42,
     )
     assert d_bank.X_shift is not None and d_bank.y_shift is not None
@@ -45,7 +45,7 @@ def test_tabular_adult_and_imbalanced_fraud_baselines() -> None:
 def test_image_baselines() -> None:
     pytest.importorskip("torch")
     d_fm = load_dataset(
-        DataConfig(name="fashion_mnist", modality="image", max_train_samples=120, max_test_samples=60),
+        DataConfig(name="fashion_mnist", modality="image", max_train_samples=120, max_test_samples=60, source="synthetic"),
         seed=42,
     )
     assert d_fm.X_train.shape[1:] == (1, 28, 28)
@@ -54,7 +54,7 @@ def test_image_baselines() -> None:
     assert 0.0 <= m["accuracy"] <= 1.0
 
     d_c10 = load_dataset(
-        DataConfig(name="cifar10", modality="image", max_train_samples=100, max_test_samples=40),
+        DataConfig(name="cifar10", modality="image", max_train_samples=100, max_test_samples=40, source="synthetic"),
         seed=42,
     )
     t_vit = train_model(d_c10, ModelConfig(name="small_vit", epochs=1, batch_size=32), seed=42)
@@ -65,7 +65,7 @@ def test_text_baselines_and_3_seeds() -> None:
     accs = []
     for seed in (42, 43, 44):
         d = load_dataset(
-            DataConfig(name="imdb", modality="text", max_train_samples=260, max_test_samples=100),
+            DataConfig(name="imdb", modality="text", max_train_samples=260, max_test_samples=100, source="synthetic"),
             seed=seed,
         )
         t = train_model(d, ModelConfig(name="tfidf_logreg"), seed=seed)
@@ -74,7 +74,7 @@ def test_text_baselines_and_3_seeds() -> None:
     assert float(np.mean(accs)) >= 0.78
 
     d_ag = load_dataset(
-        DataConfig(name="ag_news", modality="text", max_train_samples=260, max_test_samples=100),
+        DataConfig(name="ag_news", modality="text", max_train_samples=260, max_test_samples=100, source="synthetic"),
         seed=42,
     )
     assert d_ag.num_classes == 4

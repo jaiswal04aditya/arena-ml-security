@@ -3,7 +3,9 @@
 from arena.search.bandit import (
     BanditArm,
     UCBBanditSearch,
+    benchmark_bandit,
     default_arms_for_modality,
+    exhaustive_reference,
     queries_to_reach_fraction,
     run_round_robin_baseline,
 )
@@ -14,6 +16,8 @@ __all__ = [
     "BanditArm",
     "EvolutionaryDefenceSearch",
     "UCBBanditSearch",
+    "benchmark_bandit",
+    "exhaustive_reference",
     "compute_pareto_mask",
     "default_arms_for_modality",
     "queries_to_reach_fraction",

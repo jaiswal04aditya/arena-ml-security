@@ -20,7 +20,7 @@ def test_pareto_mask() -> None:
 
 def test_evolutionary_defence_and_selfplay() -> None:
     ds = load_dataset(
-        DataConfig(name="adult", modality="tabular", max_train_samples=260, max_test_samples=100),
+        DataConfig(name="adult", modality="tabular", max_train_samples=260, max_test_samples=100, source="synthetic"),
         seed=42,
     )
     target = train_model(ds, ModelConfig(name="logreg"), seed=42)

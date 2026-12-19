@@ -15,6 +15,10 @@ from arena.models import train_model
 
 
 def _infer_cfg(target: Target, **overrides: Any) -> ModelConfig:
+    if "model_config" in target.metadata:
+        cfg = dict(target.metadata["model_config"])
+        cfg["params"] = {**cfg.get("params", {}), **overrides.pop("params", {})}
+        return ModelConfig(**{**cfg, **overrides})
     mname = str(target.metadata.get("model_name", "")).lower()
     if not mname:
         mname = "logreg" if target.modality == Modality.TABULAR else ("cnn" if target.modality == Modality.IMAGE else "tfidf_logreg")
@@ -109,6 +113,7 @@ class InputPreprocessingDefence(Defence):
 
         meta = dict(base.metadata)
         meta["base_target"] = base
+        meta["preprocess_fn"] = lambda X: self._preprocess(X, base.modality, preprocessor=prep)
         meta["defence"] = self.name
         meta["obfuscates_gradients"] = True
         return CallableTarget(
@@ -172,6 +177,18 @@ class RandomizedSmoothingDefence(Defence):
         meta = dict(base.metadata)
         meta["base_target"] = base
         meta["defence"] = self.name
+        if base.modality != Modality.TEXT:
+            eot_rng = np.random.default_rng(seed + 1)
+            noise_scale = 1.0 if base.modality == Modality.IMAGE else np.where(
+                np.std(dataset.X_train, axis=0) < 1e-8, 1.0, np.std(dataset.X_train, axis=0))
+
+            def _noise(X: Any) -> np.ndarray:
+                arr = np.asarray(X, dtype=np.float64)
+                out = arr + eot_rng.normal(0.0, sigma * noise_scale, size=arr.shape)
+                return np.clip(out, 0.0, 1.0).astype(np.float32) if base.modality == Modality.IMAGE else out
+
+            meta["preprocess_fn"] = _noise  # random transform -> attacked with EOT
+            meta["eot_samples"] = n_copies
         return CallableTarget(
             predict_proba_fn=_pred,
             modality=base.modality,
@@ -213,9 +230,20 @@ class AugmentationDefence(Defence):
             X_comb = list(X_tr) + aug
             y_comb = np.concatenate([y_tr, y_tr], axis=0)
 
+        if target.metadata.get("family") == "pytorch":
+            # Genuine in-loop adversarial training (FGSM-RS, Wong et al. 2020) on the baseline schedule.
+            cfg = _infer_cfg(target, params={"adv_eps": self.epsilon})
+            new_t = train_model(dataset, cfg, seed=seed, device=device, X_override=X_train_override,
+                                y_override=y_train_override)
+            new_t.metadata["defence"] = self.name
+            new_t.metadata["adv_training"] = "fgsm_rs_in_loop"
+            return new_t
+        # Non-differentiable learners (trees, sklearn): adversarial data augmentation with
+        # examples crafted against the baseline (weaker; recorded in metadata).
         cfg = _infer_cfg(target)
         new_t = train_model(dataset, cfg, seed=seed, device=device, X_override=X_comb, y_override=y_comb)
         new_t.metadata["defence"] = self.name
+        new_t.metadata["adv_training"] = "static_augmentation"
         return new_t
 
 
@@ -269,9 +297,20 @@ class AdversarialTrainingDefence(Defence):
                 X_comb = np.vstack([X_arr, X_adv])
             y_comb = np.concatenate([y_tr, y_tr])
 
+        if target.metadata.get("family") == "pytorch":
+            # Genuine in-loop adversarial training (FGSM-RS, Wong et al. 2020) on the baseline schedule.
+            cfg = _infer_cfg(target, params={"adv_eps": self.epsilon})
+            new_t = train_model(dataset, cfg, seed=seed, device=device, X_override=X_train_override,
+                                y_override=y_train_override)
+            new_t.metadata["defence"] = self.name
+            new_t.metadata["adv_training"] = "fgsm_rs_in_loop"
+            return new_t
+        # Non-differentiable learners (trees, sklearn): adversarial data augmentation with
+        # examples crafted against the baseline (weaker; recorded in metadata).
         cfg = _infer_cfg(target)
         new_t = train_model(dataset, cfg, seed=seed, device=device, X_override=X_comb, y_override=y_comb)
         new_t.metadata["defence"] = self.name
+        new_t.metadata["adv_training"] = "static_augmentation"
         return new_t
 
 

@@ -13,6 +13,19 @@ from arena.core.config import ModelConfig
 from arena.core.target import HuggingFaceTextTarget, SklearnTarget, Target
 from arena.data.base import DatasetBundle
 
+# DECISION: transformers are NOT fine-tuned on CPU here. We evaluate published fine-tuned
+# checkpoints (TextAttack model zoo, Morris et al. 2020; HF SST-2 DistilBERT), the standard
+# targets in adversarial-NLP papers. They are frozen, so poisoning (which needs retraining)
+# is reported "not applicable" for them and measured on TF-IDF+LR instead.
+_FINETUNED = {
+    ("distilbert", "imdb"): "textattack/distilbert-base-uncased-imdb",
+    ("bert", "imdb"): "textattack/bert-base-uncased-imdb",
+    ("distilbert", "ag_news"): "textattack/distilbert-base-uncased-ag-news",
+    ("bert", "ag_news"): "textattack/bert-base-uncased-ag-news",
+    ("distilbert", "sst2"): "distilbert-base-uncased-finetuned-sst-2-english",
+    ("bert", "sst2"): "textattack/bert-base-uncased-SST-2",
+}
+
 
 def train_text_model(
     dataset: DatasetBundle,
@@ -28,24 +41,21 @@ def train_text_model(
     name = config.name.lower()
 
     if name in ("distilbert", "bert", "bert_base"):
-        if config.params.get("allow_download", False):
-            try:
-                model_id = "distilbert-base-uncased" if "distil" in name else "bert-base-uncased"
-                target = HuggingFaceTextTarget(
-                    model_id,
-                    num_classes=dataset.num_classes,
-                    device=device,
-                    constraints=dataset.constraints,
-                    name=f"{dataset.name}_{name}",
-                    metadata={"family": "huggingface", "model_name": name, "hf_id": model_id},
-                )
-                return target
-            except Exception:
-                pass
-        # Offline-first fallback: TF-IDF + LogReg marked clearly in metadata
-        fallback_note = "hf-offline-fallback-to-tfidf-logreg"
-    else:
-        fallback_note = ""
+        arch = "distilbert" if "distil" in name else "bert"
+        model_id = config.params.get("hf_id") or _FINETUNED.get((arch, dataset.name))
+        if model_id is None:
+            raise ValueError(f"No fine-tuned {arch} checkpoint registered for '{dataset.name}'; pass params.hf_id.")
+        if X_override is not None or y_override is not None:
+            raise ValueError("Transformer targets are frozen published checkpoints and cannot be retrained here.")
+        return HuggingFaceTextTarget(
+            model_id,
+            num_classes=dataset.num_classes,
+            max_length=int(config.params.get("max_length", 128)),
+            device=device,
+            constraints=dataset.constraints,
+            name=f"{dataset.name}_{name}",
+            metadata={"family": "huggingface", "model_name": name, "hf_id": model_id, "frozen": True},
+        )
 
     pipe = Pipeline(
         [
@@ -69,8 +79,6 @@ def train_text_model(
     )
     pipe.fit(X_train, y_train)
     meta = {"family": "sklearn", "model_name": name}
-    if fallback_note:
-        meta["note"] = fallback_note
     return SklearnTarget(
         pipe,
         modality=dataset.modality,

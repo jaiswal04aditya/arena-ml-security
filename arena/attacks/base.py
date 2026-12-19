@@ -26,6 +26,8 @@ class AttackBudget:
     steps: int = 10
     seed: int = 42
     adaptive: bool = False
+    # Initially-correct test samples attacked (paper protocol: up to 1000; fast mode keeps 60).
+    n_samples: int = 60
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -83,6 +85,8 @@ class Attack(ABC):
             return False, f"{self.name} does not support modality '{target.modality.value}'."
         if self.requires_gradients and not target.has_gradients:
             return False, f"{self.name} requires white-box gradients, but target '{target.name}' exposes none."
+        if self.family == "poisoning" and target.metadata.get("frozen"):
+            return False, f"{self.name} needs retraining, but '{target.name}' is a frozen published checkpoint."
         return True, ""
 
     def not_applicable(self, target: Target, budget: AttackBudget, reason: str) -> AttackResult:

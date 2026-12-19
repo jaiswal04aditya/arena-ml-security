@@ -10,7 +10,7 @@ data:
   max_test_samples: 500
   max_attack_samples: 60
   imbalanced: true
-  allow_download: false
+  source: real
 
 model:
   name: xgboost

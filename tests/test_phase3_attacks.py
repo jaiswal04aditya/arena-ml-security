@@ -12,7 +12,7 @@ from arena.models import train_model
 
 def test_tabular_all_families_and_constraints() -> None:
     ds = load_dataset(
-        DataConfig(name="adult", modality="tabular", max_train_samples=350, max_test_samples=120),
+        DataConfig(name="adult", modality="tabular", max_train_samples=350, max_test_samples=120, source="synthetic"),
         seed=42,
     )
     target_lr = train_model(ds, ModelConfig(name="logreg"), seed=42)
@@ -40,7 +40,7 @@ def test_tabular_all_families_and_constraints() -> None:
 
 def test_text_all_families_and_edit_constraints() -> None:
     ds = load_dataset(
-        DataConfig(name="imdb", modality="text", max_train_samples=220, max_test_samples=80),
+        DataConfig(name="imdb", modality="text", max_train_samples=220, max_test_samples=80, source="synthetic"),
         seed=42,
     )
     target = train_model(ds, ModelConfig(name="tfidf_logreg"), seed=42)
@@ -63,7 +63,7 @@ def test_text_all_families_and_edit_constraints() -> None:
 def test_image_threat_families() -> None:
     pytest.importorskip("torch")
     ds = load_dataset(
-        DataConfig(name="fashion_mnist", modality="image", max_train_samples=100, max_test_samples=40),
+        DataConfig(name="fashion_mnist", modality="image", max_train_samples=100, max_test_samples=40, source="synthetic"),
         seed=42,
     )
     target = train_model(ds, ModelConfig(name="cnn", epochs=1, batch_size=32), seed=42)

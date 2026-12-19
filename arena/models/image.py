@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from arena.core.config import ModelConfig
-from arena.core.target import PyTorchTarget, SklearnTarget, Target
+from arena.core.target import PyTorchTarget, Target
 from arena.data.base import DatasetBundle
 
 
@@ -127,31 +127,11 @@ def train_image_model(
     y_train = np.asarray(dataset.y_train if y_override is None else y_override, dtype=int)
     name = config.name.lower()
 
-    try:
-        import torch
-        import torch.nn as nn
-        from torch.utils.data import DataLoader, TensorDataset
-    except ImportError:
-        # Fallback flattened logistic regression if torch is absent
-        from sklearn.linear_model import LogisticRegression
-        from sklearn.pipeline import Pipeline
-        from sklearn.preprocessing import FunctionTransformer
+    import torch
+    import torch.nn as nn
+    from torch.utils.data import DataLoader, TensorDataset
 
-        flat = Pipeline(
-            [
-                ("flatten", FunctionTransformer(lambda x: np.asarray(x).reshape(len(x), -1))),
-                ("clf", LogisticRegression(max_iter=300, random_state=seed)),
-            ]
-        )
-        flat.fit(X_train, y_train)
-        return SklearnTarget(
-            flat,
-            modality=dataset.modality,
-            num_classes=dataset.num_classes,
-            constraints=dataset.constraints,
-            name=f"{dataset.name}_linear_fallback",
-            metadata={"family": "sklearn", "model_name": "linear_fallback"},
-        )
+    from arena.models.tabular import fgsm_rs_batch
 
     torch.manual_seed(seed)
     in_ch, h, _w = X_train.shape[1:]
@@ -162,11 +142,14 @@ def train_image_model(
     ds = TensorDataset(torch.from_numpy(X_train), torch.from_numpy(y_train.astype(np.int64)))
     loader = DataLoader(ds, batch_size=max(16, int(config.batch_size)), shuffle=True)
     epochs = max(1, int(config.epochs))
+    adv_eps = float(config.params.get("adv_eps", 0.0))
 
     model.train()
     for _ in range(epochs):
         for bx, by in loader:
             bx, by = bx.to(device), by.to(device)
+            if adv_eps > 0:
+                bx = fgsm_rs_batch(model, criterion, bx, by, adv_eps, 0.0, 1.0)
             opt.zero_grad()
             loss = criterion(model(bx), by)
             loss.backward()

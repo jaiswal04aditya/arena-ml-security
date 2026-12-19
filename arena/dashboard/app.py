@@ -70,7 +70,7 @@ with tab_live:
                     dpath = df_f.name
                 target, dataset = load_model_and_csv(mpath, dpath)
             else:
-                dcfg = DataConfig(name=ds_name, modality=modality, max_train_samples=300, max_test_samples=120, allow_download=False)
+                dcfg = DataConfig(name=ds_name, modality=modality, max_train_samples=300, max_test_samples=120, source="synthetic")
                 mcfg = ModelConfig(name=model_name, epochs=2, batch_size=32, n_estimators=30, max_depth=4)
                 dataset = load_dataset(dcfg, seed=42)
                 target = train_model(dataset, mcfg, seed=42, device=device)

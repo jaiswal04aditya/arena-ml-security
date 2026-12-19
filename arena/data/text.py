@@ -1,4 +1,4 @@
-"""Text dataset loaders (IMDb, SST-2, AG News) with deterministic offline corpora.
+"""Text dataset loaders (IMDb, SST-2, AG News): real Hugging Face data by default, synthetic opt-in.
 
 Includes natural cross-domain shift (IMDb -> SST-2 style shorter reviews) and
 token/similarity constraints for adversarial text evaluation.
@@ -79,54 +79,60 @@ def _generate_ag_news(n_samples: int, seed: int) -> tuple[list[str], np.ndarray]
     return texts, labels
 
 
-def _try_hf_text(
-    name: str, n_train: int, n_test: int, seed: int
-) -> tuple[list[str], np.ndarray, list[str], np.ndarray, int, list[str]] | None:
-    try:
-        from datasets import load_dataset as hf_load
-    except ImportError:
-        return None
-    try:
-        rng = np.random.default_rng(seed)
-        if name == "imdb":
-            ds = hf_load("imdb")
-            tr_field, te_split = "text", "test"
-            n_cls, cls_names = 2, ["negative", "positive"]
-        elif name == "sst2":
-            ds = hf_load("glue", "sst2")
-            tr_field, te_split = "sentence", "validation"
-            n_cls, cls_names = 2, ["negative", "positive"]
-        elif name == "ag_news":
-            ds = hf_load("ag_news")
-            tr_field, te_split = "text", "test"
-            n_cls, cls_names = 4, TOPIC_NAMES
-        else:
-            return None
+_HF_TEXT = {
+    # name: (hf path, text field, eval split, class names in HF label order)
+    "imdb": ("stanfordnlp/imdb", "text", "test", ["negative", "positive"]),
+    "sst2": ("stanfordnlp/sst2", "sentence", "validation", ["negative", "positive"]),
+    "ag_news": ("fancyzhx/ag_news", "text", "test", ["world", "sports", "business", "sci_tech"]),
+}
+# DECISION: real shift = cross-domain sentiment (IMDb reviews <-> SST-2 movie snippets, same
+# label space). AG News has no natural shifted test set -> shift logged "not applicable".
+_TEXT_SHIFT = {"imdb": "sst2", "sst2": "imdb"}
 
-        tr_idx = rng.choice(len(ds["train"]), size=min(n_train, len(ds["train"])), replace=False)
-        te_idx = rng.choice(len(ds[te_split]), size=min(n_test, len(ds[te_split])), replace=False)
-        X_train = [str(ds["train"][int(i)][tr_field]) for i in tr_idx]
-        y_train = np.array([int(ds["train"][int(i)]["label"]) for i in tr_idx], dtype=int)
-        X_test = [str(ds[te_split][int(i)][tr_field]) for i in te_idx]
-        y_test = np.array([int(ds[te_split][int(i)]["label"]) for i in te_idx], dtype=int)
-        return X_train, y_train, X_test, y_test, n_cls, cls_names
-    except Exception:
-        return None
+
+def _hf_split(name: str, split: str, cache_dir: str) -> tuple[list[str], np.ndarray]:
+    from datasets import load_dataset as hf_load
+
+    path, field_name, eval_split, _ = _HF_TEXT[name]
+    ds = hf_load(path, cache_dir=f"{cache_dir}/hf", split=eval_split if split == "eval" else split)
+    return [str(t) for t in ds[field_name]], np.asarray(ds["label"], dtype=int)
+
+
+def _take(X: list[str], y: np.ndarray, n: int | None, rng: np.random.Generator) -> tuple:
+    if n is None or n >= len(y):
+        return X, y
+    idx = np.sort(rng.choice(len(y), size=n, replace=False))
+    return [X[i] for i in idx], y[idx]
 
 
 def load_text_dataset(config: DataConfig, seed: int = 42) -> DatasetBundle:
-    """Load IMDb, SST-2, or AG News with shift split and edit constraints."""
+    """Load IMDb, SST-2 or AG News (real HF data by default) with shift split and edit limits."""
     name = config.name.lower()
-    n_train = int(config.max_train_samples or 400)
-    n_test = int(config.max_test_samples or 150)
+    if name not in _HF_TEXT:
+        raise ValueError(f"Unsupported text dataset: {config.name}")
 
-    source = "synthetic-offline"
-    loaded = _try_hf_text(name, n_train, n_test, seed) if config.allow_download else None
-
-    if loaded is not None:
-        X_train, y_train, X_test, y_test, num_classes, class_names = loaded
-        source = f"huggingface-{name}"
+    shift_name = None
+    if config.source == "real":
+        rng = np.random.default_rng(config.split_seed)
+        try:
+            X_train, y_train = _take(*_hf_split(name, "train", config.cache_dir), config.max_train_samples, rng)
+            X_test, y_test = _take(*_hf_split(name, "eval", config.cache_dir), config.max_test_samples, rng)
+            X_shift = y_shift = None
+            if name in _TEXT_SHIFT:
+                other = _TEXT_SHIFT[name]
+                X_shift, y_shift = _take(*_hf_split(other, "eval", config.cache_dir), config.max_test_samples, rng)
+                shift_name = f"{name}_to_{other}"
+        except Exception as exc:
+            raise RuntimeError(
+                f"Real dataset '{name}' unavailable ({exc!r}); set data.source=synthetic for smoke tests."
+            ) from exc
+        class_names = _HF_TEXT[name][3]
+        num_classes = len(class_names)
+        source = f"huggingface-{_HF_TEXT[name][0]}"
     else:
+        n_train = int(config.max_train_samples or 400)
+        n_test = int(config.max_test_samples or 150)
+        source = "synthetic"
         if name == "imdb":
             X_train, y_train = _generate_sentiment(n_train, seed, min_len=12, max_len=24, noise_prob=0.14)
             X_test, y_test = _generate_sentiment(n_test, seed + 100, min_len=12, max_len=24, noise_prob=0.14)
@@ -135,23 +141,20 @@ def load_text_dataset(config: DataConfig, seed: int = 42) -> DatasetBundle:
             X_train, y_train = _generate_sentiment(n_train, seed, min_len=6, max_len=12, noise_prob=0.16)
             X_test, y_test = _generate_sentiment(n_test, seed + 100, min_len=6, max_len=12, noise_prob=0.16)
             num_classes, class_names = 2, ["negative", "positive"]
-        elif name == "ag_news":
+        else:
             X_train, y_train = _generate_ag_news(n_train, seed)
             X_test, y_test = _generate_ag_news(n_test, seed + 100)
             num_classes, class_names = 4, TOPIC_NAMES
-        else:
-            raise ValueError(f"Unsupported text dataset: {config.name}")
 
-    # Natural cross-domain shift: IMDb <-> SST-2 style, AG News noisy topic shift
-    if name in ("imdb", "sst2"):
-        X_shift, y_shift = _generate_sentiment(
-            n_test, seed + 300, min_len=5, max_len=10, noise_prob=0.25
-        )
-        shift_name = "imdb_to_sst2_shift" if name == "imdb" else "sst2_noise_shift"
-    else:
-        X_shift, y_shift = _generate_ag_news(n_test, seed + 300)
-        X_shift = [t + " breaking update" for t in X_shift]
-        shift_name = "ag_news_domain_shift"
+        if name in ("imdb", "sst2"):
+            X_shift, y_shift = _generate_sentiment(
+                n_test, seed + 300, min_len=5, max_len=10, noise_prob=0.25
+            )
+            shift_name = "imdb_to_sst2_shift" if name == "imdb" else "sst2_noise_shift"
+        else:
+            X_shift, y_shift = _generate_ag_news(n_test, seed + 300)
+            X_shift = [t + " breaking update" for t in X_shift]
+            shift_name = "ag_news_domain_shift"
 
     constraints = InputConstraints(
         text_min_similarity=float(config.params.get("text_min_similarity", 0.65)),
@@ -172,5 +175,5 @@ def load_text_dataset(config: DataConfig, seed: int = 42) -> DatasetBundle:
         class_names=class_names,
         is_imbalanced=False,
         primary_metric="accuracy",
-        metadata={"source": source, "seed": seed},
+        metadata={"source": source, "seed": seed, "split_seed": config.split_seed},
     )

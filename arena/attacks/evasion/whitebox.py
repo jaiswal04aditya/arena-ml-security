@@ -26,7 +26,17 @@ def _feature_scale(dataset: DatasetBundle, X: np.ndarray) -> np.ndarray:
     return s.reshape(1, -1)
 
 
-def _project(target: Target, X_adv: np.ndarray, X_orig: np.ndarray) -> tuple[np.ndarray, bool]:
+def _project(
+    target: Target, X_adv: np.ndarray, X_orig: np.ndarray, relaxed: bool = False
+) -> tuple[np.ndarray, bool]:
+    """Project onto the valid domain. `relaxed` (inner iterative steps) enforces only box and
+    immutability, so small steps are not erased by integer/one-hot rounding; callers apply the
+    full projection to the final iterate."""
+    if target.modality == Modality.TABULAR and relaxed:
+        c = target.constraints
+        out = np.clip(X_adv, -np.inf if c.clip_min is None else c.clip_min, np.inf if c.clip_max is None else c.clip_max)
+        out[:, c.immutable_indices] = np.asarray(X_orig, dtype=np.float64)[:, c.immutable_indices]
+        return out, False
     if target.modality == Modality.TABULAR:
         proj = target.constraints.project_tabular(X_adv, X_orig)
         valid = bool(target.constraints.check_tabular_validity(proj, X_orig)["valid"])
@@ -112,7 +122,7 @@ class FGSMAttack(Attack):
         q_start = target.query_counter.total_queries
         if X_eval is None or y_eval is None:
             X_sub, y_sub, _ = select_attack_subset(
-                target, dataset.X_test, dataset.y_test, max_samples=60, seed=budget.seed
+                target, dataset.X_test, dataset.y_test, max_samples=budget.n_samples, seed=budget.seed
             )
         else:
             X_sub, y_sub = np.asarray(X_eval), np.asarray(y_eval, dtype=int)
@@ -155,7 +165,7 @@ class PGDAttack(Attack):
         q_start = target.query_counter.total_queries
         if X_eval is None or y_eval is None:
             X_sub, y_sub, _ = select_attack_subset(
-                target, dataset.X_test, dataset.y_test, max_samples=60, seed=budget.seed
+                target, dataset.X_test, dataset.y_test, max_samples=budget.n_samples, seed=budget.seed
             )
         else:
             X_sub, y_sub = np.asarray(X_eval), np.asarray(y_eval, dtype=int)
@@ -171,15 +181,15 @@ class PGDAttack(Attack):
         alpha = eps_vec / max(steps / 2.0, 1.0)
 
         X_adv = X_orig + rng.uniform(-eps_vec, eps_vec, size=X_orig.shape) * 0.5
-        X_adv, _ = _project(target, X_adv, X_orig)
-        valid = True
+        X_adv, _ = _project(target, X_adv, X_orig, relaxed=True)
         for _ in range(steps):
             grad = target.gradient(X_adv, y_sub)
             X_adv = X_adv + alpha * np.sign(grad)
             delta = np.clip(X_adv - X_orig, -eps_vec, eps_vec)
-            X_adv, valid = _project(target, X_orig + delta, X_orig)
+            X_adv, _ = _project(target, X_orig + delta, X_orig, relaxed=True)
             if target.query_counter.total_queries - q_start >= budget.max_queries:
                 break
+        X_adv, valid = _project(target, X_adv, X_orig)
 
         return _eval_evasion(
             self, target, dataset, X_orig, X_adv, y_sub, budget, q_start, t0, valid, extra={"steps": steps}
@@ -209,11 +219,17 @@ class BPDAAttack(Attack):
         return True, ""
 
     def _approx_grad(self, target: Target, X: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-        """Use straight-through base gradient if available (BPDA), else EOT-SPSA."""
+        """BPDA: d f(g(x))/dx ~= grad f evaluated at g(x) (g' ~= I); EOT-averaged if g is random.
+
+        Falls back to the target's own gradient, then to SPSA, when no base model is exposed.
+        """
         base = target.metadata.get("base_target")
         if base is not None and getattr(base, "has_gradients", False):
-            # Straight-through identity approximation g'(x) ~= I
-            return np.asarray(base.gradient(X, y), dtype=np.float64)
+            pre = target.metadata.get("preprocess_fn")
+            if pre is None:
+                return np.asarray(base.gradient(X, y), dtype=np.float64)
+            n_eot = max(1, int(target.metadata.get("eot_samples", 1)))
+            return np.mean([base.gradient(pre(X), y) for _ in range(n_eot)], axis=0)
         if target.has_gradients:
             return np.asarray(target.gradient(X, y), dtype=np.float64)
         # Fallback SPSA gradient estimator (1 pair per step)
@@ -242,7 +258,7 @@ class BPDAAttack(Attack):
         q_start = target.query_counter.total_queries
         if X_eval is None or y_eval is None:
             X_sub, y_sub, _ = select_attack_subset(
-                target, dataset.X_test, dataset.y_test, max_samples=60, seed=budget.seed
+                target, dataset.X_test, dataset.y_test, max_samples=budget.n_samples, seed=budget.seed
             )
         else:
             X_sub, y_sub = np.asarray(X_eval), np.asarray(y_eval, dtype=int)
@@ -256,14 +272,14 @@ class BPDAAttack(Attack):
         steps = max(4, min(int(budget.steps), 12))
         alpha = eps_vec * 0.4
         X_adv = X_orig.copy()
-        valid = True
         for _ in range(steps):
             grad = self._approx_grad(target, X_adv, y_sub, rng)
             X_adv = X_adv + alpha * np.sign(grad)
             delta = np.clip(X_adv - X_orig, -eps_vec, eps_vec)
-            X_adv, valid = _project(target, X_orig + delta, X_orig)
+            X_adv, _ = _project(target, X_orig + delta, X_orig, relaxed=True)
             if target.query_counter.total_queries - q_start >= budget.max_queries:
                 break
+        X_adv, valid = _project(target, X_adv, X_orig)
         budget_flagged = AttackBudget(
             epsilon=budget.epsilon, max_queries=budget.max_queries, steps=steps, seed=budget.seed, adaptive=True
         )

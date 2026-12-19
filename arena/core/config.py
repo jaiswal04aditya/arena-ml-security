@@ -109,7 +109,13 @@ class DataConfig(BaseModel):
     max_train_samples: int | None = None
     max_test_samples: int | None = None
     max_attack_samples: int = 100
-    allow_download: bool = False
+    # DECISION: "real" (default) loads the public dataset from `cache_dir`, downloading on first
+    # use, and RAISES if unavailable -- it never silently substitutes synthetic data. "synthetic"
+    # is an explicit opt-in for unit tests, CI smoke runs and the offline dashboard demo.
+    source: Literal["real", "synthetic"] = "real"
+    # Train/test split and subsampling are fixed by this seed; run seeds vary only model
+    # initialisation, training order and attack randomness ("fixed splits" protocol).
+    split_seed: int = 0
     imbalanced: bool | None = None
     shift_dataset: str | None = None
     params: dict[str, Any] = Field(default_factory=dict)

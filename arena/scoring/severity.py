@@ -68,6 +68,9 @@ def compute_severity(
     For backdoor poisoning, I = clipped attack success rate.
     For all other threats, I = clipped (clean_metric - robust_metric) / clean_metric,
     guarding against clean_metric <= 1e-12.
+
+    DECISION (CVSS analogue): if I == 0 the score is 0 / band "none". Otherwise an attack that
+    changes nothing would still score up to 3.0 purely from exploitability, inflating rankings.
     """
     from arena.attacks import ATTACK_REGISTRY
 
@@ -96,6 +99,8 @@ def compute_severity(
             basis = "relative_drop"
         raw_score = 10.0 * (impact_weight * impact + exploitability_weight * exploitability)
 
+    if impact <= 0.0:
+        raw_score = 0.0
     score = float(np.round(np.clip(raw_score, 0.0, 10.0), 2))
     band = "none" if result.status != "ok" else score_to_band(score)
     return SeverityScore(

@@ -166,6 +166,7 @@ def test_results_store_roundtrip(tmp_path: Path) -> None:
 
 def test_phase1_train_adult_e2e(tmp_path: Path) -> None:
     cfg = load_config("configs/tabular_adult.yaml", mode_override="fast")
+    cfg.data.source = "synthetic"  # offline unit test; real data is exercised by the paper runner
     cfg.output.db_path = str(tmp_path / "arena.db")
     cfg.output.parquet_dir = str(tmp_path / "parquet")
     cfg.output.models_dir = str(tmp_path / "models")
@@ -181,3 +182,17 @@ def test_phase1_train_adult_e2e(tmp_path: Path) -> None:
     assert ds.metadata["scaler_fit_on"] == "train_only"
     tgt = train_model(ds, cfg.model, seed=42)
     assert tgt.predict_proba(ds.X_test[:4]).shape == (4, 2)
+
+
+def test_real_source_never_silently_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A real-data request that cannot be served must raise, not return synthetic data."""
+    import sklearn.datasets
+
+    from arena.core.config import DataConfig
+
+    def _offline(*_a, **_k):
+        raise OSError("offline")
+
+    monkeypatch.setattr(sklearn.datasets, "fetch_openml", _offline)
+    with pytest.raises(RuntimeError, match="unavailable"):
+        load_dataset(DataConfig(name="adult", modality="tabular", source="real"), seed=0)

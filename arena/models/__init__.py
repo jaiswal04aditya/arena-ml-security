@@ -18,7 +18,17 @@ def train_model(
     X_override: Any | None = None,
     y_override: Any | None = None,
 ) -> Target:
-    """Train a classifier matching `dataset.modality` and return a wrapped Target."""
+    """Train a classifier matching `dataset.modality` and return a wrapped Target.
+
+    The exact `ModelConfig` is stored in `target.metadata["model_config"]` so defences retrain
+    with the baseline's schedule (otherwise clean-accuracy costs are confounded with it).
+    """
+    target = _dispatch(dataset, config, seed, device, X_override, y_override)
+    target.metadata["model_config"] = config.model_dump()
+    return target
+
+
+def _dispatch(dataset, config, seed, device, X_override, y_override) -> Target:  # noqa: ANN001
     if dataset.modality.value == "tabular":
         return train_tabular_model(
             dataset, config, seed=seed, device=device, X_override=X_override, y_override=y_override

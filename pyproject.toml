@@ -25,6 +25,7 @@ dependencies = [
     "matplotlib==3.9.3",
     "Pillow==11.0.0",
     "reportlab==4.2.5",
+    "adversarial-robustness-toolbox==1.19.1",
 ]
 
 [project.optional-dependencies]
@@ -42,7 +43,7 @@ onnx = [
     "skl2onnx==1.17.0",
 ]
 attacks = [
-    "adversarial-robustness-toolbox==1.19.1",
+
     "foolbox==3.3.4",
 ]
 tracking = [

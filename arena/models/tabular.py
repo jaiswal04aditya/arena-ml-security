@@ -29,6 +29,24 @@ def _build_torch_mlp(input_dim: int, num_classes: int, hidden_dims: list[int]) -
     return nn.Sequential(*layers)
 
 
+def fgsm_rs_batch(model: Any, criterion: Any, bx: Any, by: Any, eps: Any, lo: Any, hi: Any) -> Any:
+    """FGSM with random start (Wong, Rice & Kolter, 2020): one adversarial training batch.
+
+    `eps`, `lo`, `hi` are scalars or tensors broadcastable to `bx`; step size is 1.25 * eps.
+    """
+    import torch
+
+    eps, lo, hi = (torch.as_tensor(v, dtype=bx.dtype, device=bx.device) for v in (eps, lo, hi))
+    delta = (torch.rand_like(bx) * 2 - 1) * eps
+    delta.requires_grad_(True)
+    was_training = model.training
+    loss = criterion(model(torch.clamp(bx + delta, lo, hi)), by)
+    (grad,) = torch.autograd.grad(loss, delta)
+    delta = torch.max(torch.min(delta.detach() + 1.25 * eps * grad.sign(), eps), -eps)
+    model.train(was_training)
+    return torch.clamp(bx + delta, lo, hi).detach()
+
+
 def train_tabular_model(
     dataset: DatasetBundle,
     config: ModelConfig,
@@ -142,14 +160,9 @@ def train_tabular_model(
         )
 
     if name in ("mlp", "torch_mlp"):
-        try:
-            import torch
-            import torch.nn as nn
-            from torch.utils.data import DataLoader, TensorDataset
-        except ImportError:
-            # Graceful fallback to sklearn MLP if torch extra not installed
-            fallback_cfg = config.model_copy(update={"name": "mlp_sklearn"})
-            return train_tabular_model(dataset, fallback_cfg, seed, device, X_override, y_override)
+        import torch
+        import torch.nn as nn
+        from torch.utils.data import DataLoader, TensorDataset
 
         scaler = StandardScaler().fit(X_train)
         mean = scaler.mean_.astype(np.float32)
@@ -187,9 +200,18 @@ def train_tabular_model(
         loader = DataLoader(ds, batch_size=max(16, int(config.batch_size)), shuffle=True)
         model.train()
         epochs = max(1, int(config.epochs))
+        adv_eps = float(config.params.get("adv_eps", 0.0))
+        cons = dataset.constraints
+        lo = torch.as_tensor(np.broadcast_to(cons.clip_min if cons.clip_min is not None else -np.inf, scale.shape).astype(np.float32)).to(device)
+        hi = torch.as_tensor(np.broadcast_to(cons.clip_max if cons.clip_max is not None else np.inf, scale.shape).astype(np.float32)).to(device)
+        eps_vec = torch.from_numpy(adv_eps * scale).to(device)  # epsilon in per-feature std units
         for _ in range(epochs):
             for bx, by in loader:
                 bx, by = bx.to(device), by.to(device)
+                if adv_eps > 0:
+                    # shortcut: relaxed (box-only) constraints inside the training loop; attacks at
+                    # evaluation time use the full integer/one-hot/immutable projection.
+                    bx = fgsm_rs_batch(model, criterion, bx, by, eps_vec, lo, hi)
                 opt.zero_grad()
                 loss = criterion(model(bx), by)
                 loss.backward()

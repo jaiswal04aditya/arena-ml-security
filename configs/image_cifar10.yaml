@@ -9,7 +9,7 @@ data:
   max_train_samples: 300
   max_test_samples: 120
   max_attack_samples: 50
-  allow_download: false
+  source: real
 
 model:
   name: small_vit
