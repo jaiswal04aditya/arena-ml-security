@@ -1,0 +1,27 @@
+experiment_name: image_cifar10
+mode: fast
+device: auto
+seeds: [42, 43, 44]
+
+data:
+  name: cifar10
+  modality: image
+  max_train_samples: 300
+  max_test_samples: 120
+  max_attack_samples: 50
+  allow_download: false
+
+model:
+  name: small_vit
+  family: pytorch
+  epochs: 3
+  batch_size: 32
+  learning_rate: 0.004
+
+scoring:
+  impact_weight: 0.7
+  exploitability_weight: 0.3
+  fail_on: high
+
+output:
+  use_mlflow: false

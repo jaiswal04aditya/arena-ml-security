@@ -1,0 +1,27 @@
+experiment_name: text_ag_news
+mode: fast
+device: auto
+seeds: [42, 43, 44]
+
+data:
+  name: ag_news
+  modality: text
+  max_train_samples: 400
+  max_test_samples: 160
+  max_attack_samples: 50
+  allow_download: false
+
+model:
+  name: tfidf_logreg
+  family: sklearn
+  params:
+    max_features: 2500
+    C: 3.0
+
+scoring:
+  impact_weight: 0.7
+  exploitability_weight: 0.3
+  fail_on: high
+
+output:
+  use_mlflow: false

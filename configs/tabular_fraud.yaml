@@ -1,0 +1,27 @@
+experiment_name: tabular_fraud
+mode: fast
+device: auto
+seeds: [42, 43, 44]
+
+data:
+  name: credit_fraud
+  modality: tabular
+  max_train_samples: 1200
+  max_test_samples: 500
+  max_attack_samples: 60
+  imbalanced: true
+  allow_download: false
+
+model:
+  name: xgboost
+  family: xgboost
+  n_estimators: 50
+  max_depth: 4
+
+scoring:
+  impact_weight: 0.7
+  exploitability_weight: 0.3
+  fail_on: high
+
+output:
+  use_mlflow: false
