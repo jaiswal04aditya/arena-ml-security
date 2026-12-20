@@ -39,7 +39,8 @@ fixed attack suite?
 What runs depends on what the model exposes. Gradients (PyTorch) enable white-box attacks;
 otherwise ARENA uses black-box attacks and logs the white-box ones as "not applicable".
 Poisoning needs a model ARENA can retrain, so it is "not applicable" for frozen checkpoints and
-for uploaded pickles. For a panel walkthrough see [DEMO.md](DEMO.md).
+for uploaded pickles. New users: start with [USER_GUIDE.md](USER_GUIDE.md) (how it works, how to use
+it, how to read the results). For a panel walkthrough see [DEMO.md](DEMO.md).
 
 ## Install
 

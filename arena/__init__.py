@@ -42,7 +42,7 @@ DECISIONS (Engineering & Design Choices)
    severities are lower bounds). Transformers are published fine-tuned
    checkpoints (frozen; poisoning on them is "not applicable").
 4. Imbalanced Data & Zero-Guard: Primary metric switches automatically to
-   macro-F1 when minority class share < 10% (e.g., Credit Card Fraud).
+   macro-F1 when the max/min class-count ratio exceeds 5 (e.g., Credit Card Fraud).
    ML-Severity guards against clean metric <= 1e-12 to avoid division by zero,
    and scores 0 when impact is 0 (CVSS analogue).
 5. Storage Keying: Results are persisted in both SQLite (metadata/queryable
