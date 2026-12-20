@@ -116,6 +116,8 @@ def evaluate_attack_portfolio(
                     "constraint_valid": res.constraint_valid,
                     "owasp_id": sev.owasp_id,
                     "severity_score": sev.score,
+                    "raw_score": sev.raw_score,
+                    "zero_impact_floored": sev.zero_impact_floored,
                     "severity_band": sev.band,
                     "impact": sev.impact,
                     "exploitability": sev.exploitability,

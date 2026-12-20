@@ -168,3 +168,58 @@ def verdict(ci: dict[str, Any], threshold: float, direction: str = ">") -> str:
     if direction == ">":
         return "ACCEPT" if above else "REJECT" if below else "INCONCLUSIVE"
     return "ACCEPT" if below else "REJECT" if above else "INCONCLUSIVE"
+
+
+def weight_sensitivity(findings: Any, deltas: tuple[float, ...] = (0.1, 0.2), base_impact_weight: float = 0.7,
+                       top_k: int = 3) -> Any:
+    """Phase C4: how model rankings move when each severity weight changes by +/- each delta.
+
+    Weights perturbed one at a time: w_I (with w_E = 1 - w_I), and each of w_K, w_C, w_V inside
+    E = w_K K + w_C C + w_V V (base 1/3 each; the other two are renormalised so the three sum to 1).
+    Scores are recomputed from the stored components with the same I == 0 floor, models are ranked
+    per scope (each threat family, test_time, overall) by worst severity (`family_severity`), and the
+    perturbed ranking is compared with the base ranking by Kendall tau-b and top-k overlap.
+    """
+    import pandas as pd
+
+    from arena.scoring.tables import SCOPES, family_severity
+
+    f = findings[findings["status"] == "ok"].copy()
+    imp, K, C, V = (f[c].astype(float).to_numpy() for c in ("impact", "k_score", "c_score", "v_score"))
+
+    def score(w_i: float, w: tuple[float, float, float]) -> np.ndarray:
+        e = w[0] * K + w[1] * C + w[2] * V
+        return np.where(imp > 0, np.round(np.clip(10 * (w_i * imp + (1 - w_i) * e), 0, 10), 2), 0.0)
+
+    def ranks(col: str) -> dict[str, pd.Series]:
+        long = family_severity(f, score_col=col)
+        return {s: g.set_index(["modality", "dataset", "model"])["worst_mean"] for s, g in long.groupby("scope")}
+
+    base_w = (1 / 3, 1 / 3, 1 / 3)
+    f["s_base"] = score(base_impact_weight, base_w)
+    base = ranks("s_base")
+    rows = []
+    for d in deltas:
+        for sign in (+1, -1):
+            perts = {"w_I": (float(np.clip(base_impact_weight + sign * d, 0, 1)), base_w)}
+            for j, name in enumerate(("w_K", "w_C", "w_V")):
+                w = np.array(base_w)
+                w[j] = max(0.0, w[j] + sign * d)
+                others = [i for i in range(3) if i != j]
+                w[others] = (1 - w[j]) * w[others] / w[others].sum()
+                perts[name] = (base_impact_weight, tuple(w))
+            for name, (w_i, w) in perts.items():
+                f["s_pert"] = score(w_i, w)
+                pert = ranks("s_pert")
+                for scope in SCOPES:
+                    if scope not in base or scope not in pert or len(base[scope]) < 2:
+                        continue
+                    b, p = base[scope].align(pert[scope], join="inner")
+                    tau, _ = kendalltau(b.to_numpy(), p.to_numpy())
+                    k = min(top_k, len(b))
+                    overlap = len(set(b.nlargest(k).index) & set(p.nlargest(k).index)) / k
+                    rows.append({"weight": name, "delta": sign * d, "w_I": round(w_i, 3),
+                                 "w_KCV": "/".join(f"{x:.3f}" for x in w), "scope": scope, "n_models": len(b),
+                                 "kendall_tau": round(float(tau), 4) if np.isfinite(tau) else 1.0,
+                                 f"top{top_k}_overlap": round(overlap, 4)})
+    return pd.DataFrame(rows)

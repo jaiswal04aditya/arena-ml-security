@@ -23,8 +23,12 @@ def build_sarif(
     model_name: str = "model",
     dataset_name: str = "dataset",
     config_hash: str = "",
+    severity_by_family: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Convert ARENA findings into a valid SARIF 2.1.0 JSON document."""
+    """Convert ARENA findings into a valid SARIF 2.1.0 JSON document.
+
+    Per-family worst severity (Phase C1) goes in the run's property bag, as SARIF allows.
+    """
     rules_map: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
 
@@ -105,6 +109,7 @@ def build_sarif(
                     }
                 },
                 "results": results,
+                "properties": {"severityByFamily": severity_by_family or {}, "configHash": config_hash},
             }
         ],
     }

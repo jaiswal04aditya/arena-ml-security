@@ -48,6 +48,15 @@
   {% endif %}
 
   <section>
+    <h2>Worst Severity per Threat Family</h2>
+    <p>Poisoning needs training-time access, a different threat model, so the test-time view excludes it.</p>
+    <table>
+      <tr><th>Family</th><th>Max severity</th><th>Band</th><th>Worst attack</th><th>&epsilon; / rate</th><th>Findings</th></tr>
+      {% for fam, r in severity_by_family.items() %}
+      <tr><td>{{ fam }}</td><td>{{ "%.2f"|format(r.max_severity) }}</td><td>{{ r.max_band }}</td>
+          <td>{{ r.worst_attack or "&ndash;" }}</td><td>{{ r.worst_epsilon if r.worst_epsilon is not none else "&ndash;" }}</td><td>{{ r.n_findings }}</td></tr>
+      {% endfor %}
+    </table>
     <h2>Findings &amp; Component Breakdown</h2>
     <table>
       <thead>

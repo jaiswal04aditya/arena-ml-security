@@ -49,6 +49,9 @@ class SeverityScore:
     owasp_id: str
     clean_zero_guarded: bool = False
     metric_basis: str = "relative_drop"
+    # 10 (w_I I + w_E E) before the I == 0 floor; differs from `score` only when the floor applied.
+    raw_score: float = 0.0
+    zero_impact_floored: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -81,10 +84,14 @@ def compute_severity(
     exploitability = float((k + c + v) / 3.0)
 
     clean_zero_guarded = False
+    vals = (result.clean_metric, result.robust_metric, result.attack_success_rate)
     if result.status != "ok":
         impact = 0.0
         basis = "not_applicable"
         raw_score = 0.0
+    elif not all(np.isfinite(float(v)) for v in vals):
+        # DECISIONS (Phase C3): a NaN metric is a measurement failure, never a score.
+        impact, basis, raw_score = 0.0, "nan_guard", 0.0
     elif result.attack_name.lower() == "backdoor":
         impact = float(np.clip(result.attack_success_rate, 0.0, 1.0))
         basis = "backdoor_asr"
@@ -99,6 +106,11 @@ def compute_severity(
             basis = "relative_drop"
         raw_score = 10.0 * (impact_weight * impact + exploitability_weight * exploitability)
 
+    # DECISIONS (Phase C3): S = 10 (0.7 I + 0.3 E) is the pre-registered score. With I == 0 the
+    # formula alone would still give up to 3.0 from exploitability; the impact-weighted view floors
+    # it at 0 (CVSS analogue) and records that the floor applied (`zero_impact_floored`).
+    unfloored = float(np.round(np.clip(raw_score, 0.0, 10.0), 2))
+    floored = impact <= 0.0 and unfloored > 0.0
     if impact <= 0.0:
         raw_score = 0.0
     score = float(np.round(np.clip(raw_score, 0.0, 10.0), 2))
@@ -116,4 +128,30 @@ def compute_severity(
         owasp_id=result.owasp_id,
         clean_zero_guarded=clean_zero_guarded,
         metric_basis=basis,
+        raw_score=unfloored,
+        zero_impact_floored=floored,
     )
+
+
+FAMILIES = ("evasion", "corruption", "shift", "poisoning")
+
+
+def severity_by_family(findings: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Worst finding per threat family, plus "overall" and "test_time" (poisoning excluded).
+
+    DECISIONS (Phase C1): poisoning needs training-time access, a different threat model from
+    test-time evasion/corruption/shift, and at 5% it saturates (ASR ~1 on every model). Rankings
+    are therefore reported per family and with poisoning excluded; the overall worst stays.
+    """
+    ok = [f for f in findings if f.get("status") == "ok"]
+    groups = {fam: [f for f in ok if f.get("family") == fam] for fam in FAMILIES}
+    groups["test_time"] = [f for f in ok if f.get("family") != "poisoning"]
+    groups["overall"] = ok
+    out = {}
+    for name, fs in groups.items():
+        top = max(fs, key=lambda f: float(f.get("severity_score", 0.0)), default=None)
+        sev = float(top.get("severity_score", 0.0)) if top else 0.0
+        out[name] = {"max_severity": sev, "max_band": score_to_band(sev) if top else "none", "n_findings": len(fs),
+                     "worst_attack": top.get("attack_name") if top else None,
+                     "worst_epsilon": top.get("epsilon") if top else None}
+    return out

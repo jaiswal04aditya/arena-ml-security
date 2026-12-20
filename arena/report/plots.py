@@ -119,3 +119,49 @@ def plot_selfplay_rounds(rounds: list[dict[str, Any]], out_path: str | Path) -> 
     fig.savefig(path, dpi=140)
     plt.close(fig)
     return path
+
+
+# ---- Paper figures (Phase C/J): one style, colour-blind-safe palette, PDF + PNG -------------------
+# Okabe-Ito qualitative palette (colour-blind safe) and cividis for continuous scales.
+OKABE_ITO = ["#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7", "#56B4E9", "#F0E442", "#000000"]
+
+
+def paper_style() -> None:
+    plt.rcParams.update({"font.size": 8, "axes.titlesize": 9, "axes.labelsize": 8, "legend.fontsize": 7,
+                         "xtick.labelsize": 7, "ytick.labelsize": 7, "figure.dpi": 150, "savefig.bbox": "tight",
+                         "axes.prop_cycle": plt.cycler(color=OKABE_ITO), "pdf.fonttype": 42})
+
+
+def save_figure(fig: Any, out_stem: str | Path) -> list[Path]:
+    """Write `<stem>.pdf` and `<stem>.png`; returns both paths."""
+    stem = Path(out_stem)
+    stem.parent.mkdir(parents=True, exist_ok=True)
+    paths = [stem.with_suffix(".pdf"), stem.with_suffix(".png")]
+    for p in paths:
+        fig.savefig(p, dpi=200 if p.suffix == ".png" else None, metadata={"CreationDate": None} if p.suffix == ".pdf" else None)
+    plt.close(fig)
+    return paths
+
+
+def plot_family_heatmap(wide: Any, out_stem: str | Path) -> list[Path]:
+    """Threat family x model heatmap of worst-case severity, one panel per modality."""
+    paper_style()
+    scopes = [c for c in ("evasion", "corruption", "shift", "poisoning", "test_time") if c in wide.columns]
+    mods = [m for m in ("image", "tabular", "text") if m in set(wide["modality"])]
+    heights = [max(1, (wide.modality == m).sum()) for m in mods]
+    fig, axes = plt.subplots(len(mods), 1, figsize=(4.2, 0.32 * sum(heights) + 0.9 * len(mods)),
+                             gridspec_kw={"height_ratios": heights}, squeeze=False)
+    im = None
+    for ax, m in zip(axes[:, 0], mods):
+        sub = wide[wide.modality == m]
+        vals = sub[scopes].to_numpy(dtype=float)
+        im = ax.imshow(np.ma.masked_invalid(vals), cmap="cividis", vmin=0, vmax=10, aspect="auto")
+        ax.set_yticks(range(len(sub)), [f"{d}/{mo}".replace("zoo:", "") for d, mo in zip(sub.dataset, sub.model)])
+        ax.set_xticks(range(len(scopes)), [s.replace("_", "-") for s in scopes])
+        ax.set_title(m, loc="left")
+        for (i, j), v in np.ndenumerate(vals):
+            ax.text(j, i, "n/a" if not np.isfinite(v) else f"{v:.1f}", ha="center", va="center", fontsize=6,
+                    color="white" if np.isfinite(v) and v < 6 else "black")
+    if im is not None:
+        fig.colorbar(im, ax=axes[:, 0].tolist(), shrink=0.8, label="worst ML-Severity (0-10)")
+    return save_figure(fig, out_stem)

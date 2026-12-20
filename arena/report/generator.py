@@ -13,7 +13,7 @@ from arena.report.pdf import render_pdf
 from arena.report.plots import plot_pareto_front, plot_selfplay_rounds, plot_severity_bars
 from arena.report.sarif import build_sarif, write_sarif
 from arena.scoring.sensitivity import severity_sensitivity_analysis
-from arena.scoring.severity import SeverityScore
+from arena.scoring.severity import SeverityScore, severity_by_family
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 
@@ -77,6 +77,7 @@ def generate_full_report(
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "max_severity": max_sev,
         "max_band": max_band,
+        "severity_by_family": severity_by_family(findings),
         "n_applicable": len(active),
         "findings": findings,
         "sensitivity": sensitivity,
@@ -94,7 +95,8 @@ def generate_full_report(
     json_path.write_text(json.dumps(context, indent=2, default=str), encoding="utf-8")
 
     # 2. SARIF
-    sarif_doc = build_sarif(findings, model_name=model_name, dataset_name=dataset_name, config_hash=config_hash)
+    sarif_doc = build_sarif(findings, model_name=model_name, dataset_name=dataset_name, config_hash=config_hash,
+                            severity_by_family=context["severity_by_family"])
     sarif_path = write_sarif(sarif_doc, target_dir / "report.sarif")
 
     # 3. HTML

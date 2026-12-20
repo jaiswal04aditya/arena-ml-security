@@ -46,7 +46,8 @@ DECISIONS (research-upgrade, Phase A)
   Fast-mode tabular training uses up to 20,000 rows (bank_marketing at 4,000 rows sat near the
   majority baseline: AUC ~0.6).
 * Poisoning rates (C2): backdoor at 0.1/0.5/1/5% so a "minimum rate for 50% ASR" can be computed;
-  label flip at 1/5/10%. H4 keeps its pre-registered 5% backdoor.
+  label flip at 1/5/10%. H4 keeps its pre-registered 5% backdoor. Adult reached 50% ASR at 0.1% on
+  every model (censored from below), so 0.01% and 0.05% were added (one poisoned row minimum).
 
 DECISIONS (Phase B)
 * Model zoo: frozen published checkpoints (`zoo:<key>`, arena/models/zoo.py) join the matrix:
@@ -97,7 +98,9 @@ from arena.search import benchmark_bandit
 
 UNIT_VERSION = "v2.0"
 IMG_EPS = 8 / 255
-POISON_RATES = {"backdoor": [0.001, 0.005, 0.01, 0.05], "label_flip": [0.01, 0.05, 0.10]}
+POISON_RATES = {"backdoor": [0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05], "label_flip": [0.01, 0.05, 0.10]}
+# Code versions of blocks whose logic changed after units were first written (part of the unit key).
+BLOCK_VERSION = {"bandit": "v1"}
 # Published clean-accuracy references (gap reported, not hidden). (value, source). Sources marked VERIFY
 # are literature values recalled, not read from a file in this session; check before camera-ready.
 # Bank/fraud use macro-F1 with our own rebalancing: no comparable published figure, so none is given.
@@ -236,7 +239,13 @@ class UnitStore:
 
     @staticmethod
     def key(spec: dict, mode: str, seed: int, block: str) -> str:
-        h = compute_config_hash({"spec": spec, "mode": mode, "seed": seed, "v": UNIT_VERSION})[:10]
+        cfg = {"spec": spec, "mode": mode, "seed": seed, "v": UNIT_VERSION}
+        # Block parameters are part of the key, so changing a grid never reuses a stale unit.
+        if block == "atk:backdoor":
+            cfg["rates"] = POISON_RATES["backdoor"]
+        if block in BLOCK_VERSION:
+            cfg["block_version"] = BLOCK_VERSION[block]
+        h = compute_config_hash(cfg)[:10]
         return f"{spec['dataset']}__{spec['model']}__s{seed}__{block.replace(':', '-')}__{h}"
 
     def path(self, key: str) -> Path:
@@ -623,6 +632,8 @@ def export(out: Path, mode: str, seeds: list[int], units: list[dict[str, Any]],
                                     left_on=["dataset", "model"], right_index=True, how="left")
         fdf.drop(columns=["details", "per_sample_success", "elapsed_seconds"], errors="ignore").to_csv(
             out / "findings.csv", index=False)
+    if findings:
+        _family_outputs(out, fdf)
     summary.to_csv(out / "results_summary.csv", index=False)
     (out / "results_summary.tex").write_text(summary.to_latex(index=False, float_format="%.3f", na_rep="--"), encoding="utf-8")
     pd.DataFrame(sanity).to_csv(out / "defence_sanity.csv", index=False)
@@ -644,6 +655,41 @@ def export(out: Path, mode: str, seeds: list[int], units: list[dict[str, Any]],
         ci = f"[{h.get('ci_low')}, {h.get('ci_high')}]" if "ci_low" in h else ""
         print(f"  [{h['verdict']:>12}] {h['id']}: effect={h.get('effect')} {ci} ({h['evidence']})")
     return payload
+
+
+def write_table(df: pd.DataFrame, stem: Path, float_format: str = "%.3f") -> None:
+    """CSV + LaTeX pair; the LaTeX is \\input by paper/main.tex, so numbers are never typed by hand."""
+    stem.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(stem.with_suffix(".csv"), index=False)
+    stem.with_suffix(".tex").write_text(df.to_latex(index=False, float_format=float_format, na_rep="--"),
+                                        encoding="utf-8")
+
+
+def _family_outputs(out: Path, fdf: pd.DataFrame) -> None:
+    """Phase C tables/figure: per-family severity, rankings, poisoning resistance, weight sensitivity."""
+    from arena.report.plots import plot_family_heatmap
+    from arena.scoring.sensitivity import weight_sensitivity
+    from arena.scoring.tables import (
+        family_matrix,
+        family_severity,
+        model_rankings,
+        poisoning_resistance,
+    )
+
+    tdir, fig = out / "tables", out / "figures"
+    write_table(family_severity(fdf), tdir / "family_severity")
+    wide = family_matrix(fdf)
+    write_table(wide, tdir / "family_matrix", "%.2f")
+    write_table(model_rankings(fdf), tdir / "model_rankings")
+    write_table(poisoning_resistance(fdf), tdir / "poisoning_resistance", "%.4f")
+    sens = weight_sensitivity(fdf)
+    write_table(sens, tdir / "sensitivity_weights", "%.3f")
+    if len(sens):
+        summ = sens.groupby(["scope", "weight"]).agg(min_tau=("kendall_tau", "min"),
+                                                    min_top3=("top3_overlap", "min")).reset_index()
+        write_table(summ, tdir / "sensitivity_summary", "%.3f")
+    if len(wide):
+        plot_family_heatmap(wide, fig / "severity_heatmap")
 
 
 def _results_md(out: Path, payload: dict[str, Any], summary: pd.DataFrame) -> None:
