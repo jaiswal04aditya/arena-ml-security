@@ -208,6 +208,13 @@ class HopSkipJumpAttack(Attack):
             import art  # noqa: F401
         except ImportError:
             return False, "hopskipjump needs adversarial-robustness-toolbox (pip install arena[attacks])."
+        # DECISIONS: HSJ is decision-based: its boundary binary search and sign estimates assume the
+        # same input always gets the same label. On a randomised defence (randomized smoothing, EOT
+        # targets) that oracle is noisy, the estimates degenerate (NaN steps) and a 200-sample run did
+        # not finish in 13 minutes vs 38 s for 20 samples. Score-based Square and EOT attacks cover it.
+        if int(target.metadata.get("eot_samples", 1)) > 1:
+            return False, ("hopskipjump is decision-based and assumes a deterministic classifier; "
+                           f"'{target.name}' is randomised (EOT/smoothing).")
         return super().check_applicable(target, dataset)
 
     def run(

@@ -59,3 +59,19 @@ def test_autoattack_adapter_runs_within_ball() -> None:
     for tgt in (t, compose_defences(["input_preprocessing"], t, ds, seed=0)):
         r = get_attack("autoattack").run(tgt, ds, AttackBudget(epsilon=8 / 255, seed=0), X_eval=X, y_eval=y)
         assert r.status == "ok" and r.constraint_valid and r.queries_used > 0
+
+
+def test_hopskipjump_not_applicable_on_randomised_targets() -> None:
+    from arena.attacks import get_attack
+    from arena.core.config import DataConfig, ModelConfig
+    from arena.data import load_dataset
+    from arena.defences import compose_defences
+    from arena.models import train_model
+
+    ds = load_dataset(DataConfig(name="adult", modality="tabular", source="synthetic", max_train_samples=300,
+                                 max_test_samples=60), seed=0)
+    t = train_model(ds, ModelConfig(name="mlp", epochs=3, hidden_dims=[16]), seed=0)
+    smooth = compose_defences(["randomized_smoothing"], t, ds, seed=0)
+    ok, reason = get_attack("hopskipjump").check_applicable(smooth, ds)
+    assert not ok and "deterministic" in reason
+    assert get_attack("hopskipjump").check_applicable(t, ds)[0]
