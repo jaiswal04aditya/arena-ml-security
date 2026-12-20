@@ -367,9 +367,10 @@ def cmd_dashboard() -> None:
 def cmd_reproduce(
     paper: bool = typer.Option(True, "--paper", help="Run the cross-modality experiment matrix & analysis notebook."),
     fast: bool = typer.Option(True, "--fast/--full", help="Fast CPU settings (default) or full paper protocol."),
-    out_dir: Path = typer.Option(Path("outputs/paper"), "--out", help="Output directory."),
-    seeds: list[int] = typer.Option([0, 1, 2], "--seed", help="Run seeds (repeat the flag)."),
-    only: list[str] = typer.Option([], "--only", help="Restrict to these datasets (repeatable)."),
+    out_dir: Path = typer.Option(Path("outputs/paper_v2"), "--out", help="Output directory."),
+    seeds: list[int] = typer.Option([0, 1, 2, 3, 4], "--seed", help="Run seeds (repeat the flag)."),
+    only: list[str] = typer.Option([], "--only", help="Filter: modality=image, dataset=adult, model=mlp, or a bare dataset name (repeatable; same key OR-ed, different keys AND-ed)."),
+    resume: bool = typer.Option(False, "--resume", help="Skip units already finished in --out (an interrupt loses at most one unit)."),
 ) -> None:
     """Reproduce the paper: real-data baselines, threat matrix, H1-H6 with hierarchical-bootstrap CIs.
 
@@ -378,9 +379,11 @@ def cmd_reproduce(
     findings.csv, runs.csv, bandit_benchmark.csv, hypotheses.json and arena_analysis.ipynb.
     """
     _print_banner()
+    from arena.core.config import detect_device
     from arena.experiments import run_paper
 
-    run_paper(mode="fast" if fast else "full", out_dir=out_dir, seeds=list(seeds), only=list(only) or None)
+    run_paper(mode="fast" if fast else "full", out_dir=out_dir, seeds=list(seeds), only=list(only) or None,
+              resume=resume, device=detect_device("auto"))
 
 
 @app.command("show-results")

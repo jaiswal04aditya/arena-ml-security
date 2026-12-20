@@ -29,13 +29,24 @@ def _feature_scale(dataset: DatasetBundle, X: np.ndarray) -> np.ndarray:
 def _project(
     target: Target, X_adv: np.ndarray, X_orig: np.ndarray, relaxed: bool = False
 ) -> tuple[np.ndarray, bool]:
-    """Project onto the valid domain. `relaxed` (inner iterative steps) enforces only box and
-    immutability, so small steps are not erased by integer/one-hot rounding; callers apply the
-    full projection to the final iterate."""
+    """Project onto the valid domain. `relaxed` (inner iterative steps) enforces box,
+    immutability and frozen one-hot groups, but not integer rounding, so small steps are not
+    erased mid-search; callers apply the full projection to the final iterate.
+
+    DECISIONS (Phase A1, P6c): under the sigma-scaled L-inf threat model a categorical switch
+    moves two one-hot columns by 1, i.e. >= 1/sigma_col >= 2 sigma (sigma of a 0/1 column is at
+    most 0.5). Every tabular budget we use is <= 1 sigma, so switches are illegal and the final
+    argmax projection always snapped them back. Letting the relaxed iterate move one-hot columns
+    fractionally only wasted gradient steps on illegal directions and inflated pre-projection
+    success (diagnostic: adult/mlp FGSM 0.3 sigma, 0.84 raw vs 0.18 valid). They are now frozen
+    in the relaxed step too. Identical FGSM/PGD/Square numbers on adult are then expected: only
+    the 4 mutable integer numeric features can move, and all three attacks reach the same corner
+    of that box (FGSM is optimal for a linear model)."""
     if target.modality == Modality.TABULAR and relaxed:
         c = target.constraints
-        out = np.clip(X_adv, -np.inf if c.clip_min is None else c.clip_min, np.inf if c.clip_max is None else c.clip_max)
-        out[:, c.immutable_indices] = np.asarray(X_orig, dtype=np.float64)[:, c.immutable_indices]
+        out = np.clip(X_adv, *c.box(X_orig))
+        frozen = list(c.immutable_indices) + [i for g in c.categorical_groups for i in g]
+        out[:, frozen] = np.asarray(X_orig, dtype=np.float64)[:, frozen]
         return out, False
     if target.modality == Modality.TABULAR:
         proj = target.constraints.project_tabular(X_adv, X_orig)
@@ -72,6 +83,8 @@ def _eval_evasion(
         asr = 0.0
     l_inf = float(np.max(np.abs(X_adv - X_orig))) if len(X_orig) else 0.0
     details = {"l_inf_max": l_inf, "n_samples": int(len(X_orig)), "adaptive": budget.adaptive}
+    if target.modality == Modality.TABULAR and len(X_orig):
+        details["n_features_changed"] = int((np.abs(np.asarray(X_adv) - np.asarray(X_orig)) > 1e-9).any(0).sum())
     if extra:
         details.update(extra)
     return AttackResult(

@@ -1,8 +1,9 @@
 """Paper experiment runner: real-data baselines, threat matrix, and pre-registered tests of H1-H6.
 
 Every hypothesis is operationalised BEFORE running, as an effect statistic with a 95% CI and a
-fixed decision rule (`arena.scoring.sensitivity.verdict`): ACCEPT if the whole CI lies on the
-hypothesised side of the threshold, REJECT if wholly on the other side, else INCONCLUSIVE.
+fixed decision rule (`arena.scoring.sensitivity.decide`): ACCEPT if the whole CI lies on the
+hypothesised side of the threshold, REJECT if wholly on the other side, else INCONCLUSIVE; and
+INSUFFICIENT DATA whenever fewer than 3 seeds contribute.
 
 CIs use a hierarchical bootstrap: outer unit = runs (dataset x model x seed), inner unit = the
 attacked (initially-correct) test samples of each run. Seeds vary model init, data order and
@@ -27,16 +28,39 @@ Operationalisations
       exhaustive worst case). Effect = 1 - mean(q_UCB) / mean(q_RR) >= 0.40 (ratio of means:
       per-run ratios explode when round-robin happens to start on the worst arm).
 
+DECISIONS (research-upgrade, Phase A)
+* Resumable units (A6). Work is split into units keyed by (dataset, model, seed, block) plus a
+  hash of the spec, mode and UNIT_VERSION. Each unit writes one JSON file atomically (temp file +
+  os.replace) under <out>/units/. `resume=True` skips finished units, so an interrupt loses at most
+  one unit. The SQLite/Parquet store, CSVs and hypotheses are REBUILT from the unit files at the end
+  of every run, so the store never holds duplicates and tables are a pure function of the units.
+  Wall-clock time per unit goes to unit_timings.csv only; deterministic tables carry no timings.
+* Filters (A6): `only` takes "modality=image", "dataset=adult", "model=mlp" or a bare dataset name;
+  values of one key are OR-ed, different keys AND-ed.
+* H4 validity (A4, P4): a cross-family "no transfer" claim is meaningless if a defence does not stop
+  its OWN threat. Diagonal controls P(AT, PGD), P(spectral, backdoor) and P(loss filter, backdoor)
+  are bootstrapped per modality and pooled. A defence whose pooled diagonal CI does not lie above 0
+  is marked "ineffective"; H4's verdict is then "INVALID (diagonal control failed)".
+* Insufficient data (A5, P7): fewer than 3 seeds -> "INSUFFICIENT DATA" (see `decide`).
+* Imbalanced data (A2): balanced accuracy and the majority-class baseline are stored with every run.
+  Fast-mode tabular training uses up to 20,000 rows (bank_marketing at 4,000 rows sat near the
+  majority baseline: AUC ~0.6).
+* Poisoning rates (C2): backdoor at 0.1/0.5/1/5% so a "minimum rate for 50% ASR" can be computed;
+  label flip at 1/5/10%. H4 keeps its pre-registered 5% backdoor.
+
 KNOWN LIMITATIONS (printed with the results): text attacks are lexicon-based TextFooler/
-DeepWordBug variants with TF-IDF similarity (not counter-fitted embeddings + USE), so text
-severities are lower bounds; CPU schedules under-train image models relative to published
-figures (the gap is reported per row).
+DeepWordBug variants with TF-IDF similarity unless TextAttack is installed (see the `text_attack_impl`
+column), so text severities are lower bounds; CPU schedules under-train image models relative to
+published figures (the gap is reported per row).
 """
 
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import time
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -51,15 +75,17 @@ from arena.core.config import (
     compute_config_hash,
     set_global_seed,
 )
-from arena.core.results_store import ResultsStore, new_run_id
+from arena.core.results_store import ResultsStore
 from arena.data import load_dataset, select_attack_subset
 from arena.defences import compose_defences
 from arena.models import train_model
 from arena.scanner import evaluate_attack_portfolio, persist_findings
-from arena.scoring.sensitivity import hierarchical_bootstrap, verdict
+from arena.scoring.sensitivity import decide, hierarchical_bootstrap
 from arena.search import benchmark_bandit
 
+UNIT_VERSION = "v2.0"
 IMG_EPS = 8 / 255
+POISON_RATES = {"backdoor": [0.001, 0.005, 0.01, 0.05], "label_flip": [0.01, 0.05, 0.10]}
 # Published clean-accuracy references for the same model family (gap reported, not hidden).
 PUBLISHED = {
     ("adult", "logreg"): 0.85, ("adult", "xgboost"): 0.87, ("adult", "mlp"): 0.85,
@@ -73,7 +99,7 @@ PUBLISHED = {
 def matrix(mode: str) -> list[dict[str, Any]]:
     """Experiment matrix. fast = CPU-hours scale; full = paper protocol (1000 attacked samples)."""
     f = mode == "fast"
-    tab = {"n_tr": 4000 if f else None, "n_te": 1000 if f else 4000, "epochs": 20, "lr": 1e-3, "bs": 128}
+    tab = {"n_tr": 20000 if f else None, "n_te": 1000 if f else 4000, "epochs": 20, "lr": 1e-3, "bs": 128}
     img = {"n_te": 1000 if f else 10000, "lr": 1e-3, "bs": 128}
     txt = {"n_tr": 5000 if f else 25000, "n_te": 500 if f else 5000}
     hf = {"n_tr": 10, "n_te": 200 if f else 1000}
@@ -97,6 +123,42 @@ def matrix(mode: str) -> list[dict[str, Any]]:
     ]
 
 
+def attacks_for(modality: str) -> list[str]:
+    if modality == "text":
+        return ["textfooler", "deepwordbug", "corruption_suite", "distribution_shift", "label_flip", "backdoor"]
+    return ["fgsm", "pgd", "square", "hopskipjump", "corruption_suite", "distribution_shift", "label_flip", "backdoor"]
+
+
+def epsilons_for(attack: str, modality: str) -> list[float]:
+    fam = get_attack(attack).family
+    if fam == "poisoning":
+        return POISON_RATES[attack]
+    if fam == "shift":
+        return [0.0]
+    if fam == "corruption":
+        return [0.1, 0.25]
+    return {"image": [IMG_EPS, 2 * IMG_EPS], "tabular": [0.1, 0.3], "text": [0.1, 0.2]}[modality]
+
+
+def expected_findings(attack: str, modality: str, applicable: bool) -> int:
+    """Rows one attack unit must produce: one per epsilon, or one not-applicable row."""
+    return len(epsilons_for(attack, modality)) if applicable else 1
+
+
+def blocks_for(spec: dict[str, Any], seed: int) -> list[str]:
+    mod, m = spec["modality"], spec["model"]
+    b = ["train"] + [f"atk:{a}" for a in attacks_for(mod)]
+    if (mod == "image" and m == "resnet18") or (mod == "tabular" and m == "mlp"):
+        b.append("h2h4")
+    if mod == "image" and m == "resnet18":
+        b.append("h3")
+    if mod == "tabular" and m in ("xgboost", "mlp"):
+        b.append("h5")
+    if mod in ("tabular", "image") and seed == 0:
+        b.append("bandit")
+    return b
+
+
 def _sev_values(success: np.ndarray | list | None, attack: str) -> np.ndarray | None:
     """Per-sample severity contributions: mean equals S = 10 (0.7 I + 0.3 E) for that run."""
     if success is None or len(success) == 0:
@@ -110,233 +172,426 @@ def _robust(target, X, y) -> np.ndarray:
     return (target.predict(X) == y).astype(float)
 
 
+def _jsonable(x: Any) -> Any:
+    if isinstance(x, dict):
+        return {str(k): _jsonable(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_jsonable(v) for v in x]
+    if isinstance(x, np.ndarray):
+        return _jsonable(x.tolist())
+    if isinstance(x, (np.floating, float)):
+        return None if not np.isfinite(x) else float(x)
+    if isinstance(x, (np.integer,)):
+        return int(x)
+    if isinstance(x, np.bool_):
+        return bool(x)
+    return x
+
+
+class UnitStore:
+    """One atomically-written JSON file per finished unit."""
+
+    def __init__(self, out: Path) -> None:
+        self.dir = out / "units"
+        self.dir.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def key(spec: dict, mode: str, seed: int, block: str) -> str:
+        h = compute_config_hash({"spec": spec, "mode": mode, "seed": seed, "v": UNIT_VERSION})[:10]
+        return f"{spec['dataset']}__{spec['model']}__s{seed}__{block.replace(':', '-')}__{h}"
+
+    def path(self, key: str) -> Path:
+        return self.dir / f"{key}.json"
+
+    def done(self, key: str) -> bool:
+        return self.path(key).exists()
+
+    def load(self, key: str) -> dict[str, Any]:
+        return json.loads(self.path(key).read_text(encoding="utf-8"))
+
+    def save(self, key: str, payload: dict[str, Any]) -> None:
+        tmp = self.path(key).with_suffix(".tmp")
+        tmp.write_text(json.dumps(_jsonable(payload), default=str), encoding="utf-8")
+        os.replace(tmp, self.path(key))
+
+
+class _Ctx:
+    """Lazily loads the dataset, trains the target and selects the attack pool for one run."""
+
+    def __init__(self, spec: dict, seed: int, mode: str, n_attack: int, device: str, source: str) -> None:
+        self.spec, self.seed, self.mode, self.n_attack, self.device, self.source = spec, seed, mode, n_attack, device, source
+        self._ds = self._target = self._pool = None
+        self.mcfg = ModelConfig(name=spec["model"], epochs=spec.get("epochs", 3), learning_rate=spec.get("lr", 1e-3),
+                                batch_size=spec.get("bs", 64), hidden_dims=[128, 64], n_estimators=200, max_depth=6)
+
+    @property
+    def ds(self):
+        if self._ds is None:
+            s = self.spec
+            self._ds = load_dataset(DataConfig(name=s["dataset"], modality=s["modality"], source=self.source,
+                                               max_train_samples=s["n_tr"], max_test_samples=s["n_te"]), seed=self.seed)
+        return self._ds
+
+    @property
+    def target(self):
+        if self._target is None:
+            set_global_seed(self.seed)
+            t0 = time.perf_counter()
+            self._target = train_model(self.ds, self.mcfg, seed=self.seed, device=self.device)
+            self.train_seconds = time.perf_counter() - t0
+        return self._target
+
+    @property
+    def pool(self):
+        if self._pool is None:
+            self._pool = select_attack_subset(self.target, self.ds.X_test, self.ds.y_test,
+                                              max_samples=self.n_attack, seed=self.seed)[:2]
+        return self._pool
+
+
+def _collect(key: str, data: Any, seeds: list[int]) -> dict[str, Any]:
+    return {"key": key, "seeds": seeds, "data": np.asarray(data, float)}
+
+
+def _blk_train(c: _Ctx) -> dict[str, Any]:
+    from arena.core.runner import compute_metrics, evaluate_target
+
+    ds, t = c.ds, c.target
+    clean = evaluate_target(t, ds.X_test, ds.y_test, ds.primary_metric)
+    maj = np.full(len(ds.y_test), int(np.bincount(np.asarray(ds.y_train, int)).argmax()))
+    base = compute_metrics(ds.y_test, maj, ds.primary_metric)
+    row = {"modality": c.spec["modality"], "dataset": c.spec["dataset"], "model": c.spec["model"], "seed": c.seed,
+           "source": ds.metadata.get("source"), "primary_metric": ds.primary_metric,
+           "clean_primary": clean["primary"], "clean_accuracy": clean["accuracy"],
+           "balanced_accuracy": clean["balanced_accuracy"], "macro_f1": clean["macro_f1"],
+           "majority_primary": base["primary"], "majority_balanced_accuracy": base["balanced_accuracy"],
+           "decision_threshold": t.metadata.get("decision_threshold"),
+           "n_train": len(ds.y_train), "n_test": len(ds.y_test),
+           "latency_ms": clean["latency_ms_per_sample"], "train_seconds": getattr(c, "train_seconds", None)}
+    mod, d, m = c.spec["modality"], c.spec["dataset"], c.spec["model"]
+    return {"row": row, "collect": [_collect(f"clean|{mod}|{d}|{m}", _robust(t, ds.X_test, ds.y_test), [c.seed])]}
+
+
+def _blk_attack(c: _Ctx, name: str) -> dict[str, Any]:
+    mod, t = c.spec["modality"], c.target
+    frozen = bool(t.metadata.get("frozen"))
+    findings = evaluate_attack_portfolio(
+        t, c.ds, attacks=[name], epsilons=epsilons_for(name, mod), max_queries=(30 if frozen else 100) * c.n_attack,
+        seed=c.seed, device=c.device, model_config=c.mcfg, n_samples=(min(c.n_attack, 50) if frozen else c.n_attack))
+    for f in findings:
+        f.update(modality=mod, dataset=c.spec["dataset"], model=c.spec["model"], seed=c.seed)
+    col = []
+    h1_attack, h1_eps = ("textfooler", 0.1) if mod == "text" else ("square", IMG_EPS if mod == "image" else 0.1)
+    if name == h1_attack:
+        h1 = next((f for f in findings if f["status"] == "ok" and abs((f["epsilon"] or 0) - h1_eps) < 1e-9), None)
+        if h1 and _sev_values(h1["per_sample_success"], h1_attack) is not None:
+            col.append(_collect(f"h1|{mod}", _sev_values(h1["per_sample_success"], h1_attack), [c.seed]))
+    return {"findings": findings, "collect": col}
+
+
+def _blk_h2h4(c: _Ctx) -> dict[str, Any]:
+    from arena.defences import AdversarialTrainingDefence
+
+    mod, ds, t, seed, dev = c.spec["modality"], c.ds, c.target, c.seed, c.device
+    X_pool, y_pool = c.pool
+    at_eps = IMG_EPS if mod == "image" else 0.1
+    at = AdversarialTrainingDefence(epsilon=at_eps).apply(t, ds, seed=seed, device=dev)
+    correct = _robust(t, ds.X_test, ds.y_test)
+    col = [_collect(f"h2|{mod}", correct - _robust(at, ds.X_test, ds.y_test), [seed])]
+    # H4 needs a non-trivial undefended impact: tabular at 0.3 sigma (0.1 sigma flips ~2%).
+    b_pgd = AttackBudget(epsilon=IMG_EPS if mod == "image" else 0.3, steps=10, max_queries=10**9, seed=seed, n_samples=c.n_attack)
+    b_bd = AttackBudget(epsilon=0.05, seed=seed, extra={"device": dev})  # victim config from metadata
+    defs = {"none": t, "at": at,
+            "spectral": compose_defences(["spectral_signatures"], t, ds, seed=seed, device=dev),
+            "loss_filter": compose_defences(["loss_poison_filter"], t, ds, seed=seed, device=dev)}
+    imp = {}
+    for lab, tgt in defs.items():
+        imp[("pgd", lab)] = 1 - get_attack("pgd").run(tgt, ds, b_pgd, X_eval=X_pool, y_eval=y_pool).robust_metric
+        imp[("bd", lab)] = get_attack("backdoor").run(tgt, ds, b_bd).attack_success_rate
+
+    # Protection undefined (NaN) when the undefended impact is < 0.1: ratios of noise.
+    def prot(thr: str, d: str) -> float:  # rounded: 1 - 0.9 is 0.0999... in floating point
+        base = round(imp[(thr, "none")], 9)
+        return (base - round(imp[(thr, d)], 9)) / base if base >= 0.1 else np.nan
+
+    p4 = [prot("bd", "at"), prot("pgd", "spectral"), prot("pgd", "at"), prot("bd", "spectral"), prot("bd", "loss_filter")]
+    extra = {"at_clean_accuracy": float(_robust(at, ds.X_test, ds.y_test).mean()),
+             "h4": {"impacts": {f"{k[0]}|{k[1]}": round(v, 4) for k, v in imp.items()},
+                    "P_at_backdoor": p4[0], "P_spectral_pgd": p4[1], "P_at_pgd": p4[2],
+                    "P_spectral_backdoor": p4[3], "P_loss_filter_backdoor": p4[4]}}
+    col.append(_collect(f"h4|{mod}", np.array([p4]), [seed]))
+    return {"collect": col, "extra": extra}
+
+
+def _blk_h3(c: _Ctx) -> dict[str, Any]:
+    ds, t, seed = c.ds, c.target, c.seed
+    X_pool, y_pool = c.pool
+    b = AttackBudget(epsilon=IMG_EPS, steps=20, max_queries=10**9, seed=seed, n_samples=c.n_attack)
+    base_res = get_attack("pgd").run(t, ds, b, X_eval=X_pool, y_eval=y_pool)
+    prep = compose_defences(["input_preprocessing"], t, ds, seed=seed, device=c.device)
+    x_adv = base_res.X_adv.astype(np.float32)
+    adaptive = get_attack("bpda_adaptive").run(prep, ds, b, X_eval=X_pool, y_eval=y_pool)
+    arr = np.c_[_robust(t, x_adv, y_pool), _robust(prep, x_adv, y_pool), _robust(prep, adaptive.X_adv.astype(np.float32), y_pool)]
+    return {"collect": [_collect("h3", arr, [seed])]}
+
+
+def _blk_h5(c: _Ctx) -> dict[str, Any]:
+    X_pool, y_pool = c.pool
+    col = []
+    for e, tag in ((0.05, "small"), (0.3, "large")):
+        r = get_attack("square").run(c.target, c.ds, AttackBudget(epsilon=e, max_queries=100 * c.n_attack, seed=c.seed,
+                                                                   n_samples=c.n_attack), X_eval=X_pool, y_eval=y_pool)
+        col.append(_collect(f"h5|{c.spec['model']}|{tag}", r.per_sample_success, [c.seed]))
+    return {"collect": col}
+
+
+def _blk_bandit(c: _Ctx) -> dict[str, Any]:
+    n = c.n_attack
+    bm = benchmark_bandit(c.target, c.ds, seeds=list(range(5)), query_budget=40 * n * 14,
+                          n_pool=min(n, 200), queries_per_sample=50)
+    rows = [[r["ucb_queries"], r["rr_queries"]] for r in bm["runs"]]
+    return {"collect": [_collect("h6", rows, [r["seed"] for r in bm["runs"]])], "extra": {"bandit": bm}}
+
+
+def _run_block(c: _Ctx, block: str) -> dict[str, Any]:
+    if block == "train":
+        return _blk_train(c)
+    if block.startswith("atk:"):
+        return _blk_attack(c, block[4:])
+    return {"h2h4": _blk_h2h4, "h3": _blk_h3, "h5": _blk_h5, "bandit": _blk_bandit}[block](c)
+
+
+def _parse_only(only: list[str] | None) -> dict[str, set[str]]:
+    flt: dict[str, set[str]] = defaultdict(set)
+    for item in only or []:
+        k, v = item.split("=", 1) if "=" in item else ("dataset", item)
+        if k not in ("modality", "dataset", "model"):
+            raise ValueError(f"--only key must be modality, dataset or model (got {k!r})")
+        flt[k].add(v)
+    return flt
+
+
+def select_specs(mode: str, only: list[str] | None) -> list[dict[str, Any]]:
+    flt = _parse_only(only)
+    return [s for s in matrix(mode) if all(s[k] in vals for k, vals in flt.items())]
+
+
+def run_paper(mode: str = "fast", out_dir: str | Path = "outputs/paper_v2", seeds: list[int] | None = None,
+              only: list[str] | None = None, device: str = "cpu", resume: bool = False,
+              source: str = "real", specs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Run (or resume) the matrix unit by unit, rebuild the store from the units, and test H1-H6.
+
+    `source="synthetic"` and `specs` exist for offline tests only; the paper uses real data.
+    """
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    seeds = list(seeds or [0, 1, 2, 3, 4])
+    n_attack = 100 if mode == "fast" else 1000
+    store = UnitStore(out)
+    specs = specs if specs is not None else select_specs(mode, only)
+    skipped: list[dict[str, str]] = []
+    keys: list[str] = []
+    for spec in specs:
+        tag0 = f"{spec['dataset']}/{spec['model']}"
+        for seed in seeds:
+            blocks = blocks_for(spec, seed)
+            ukeys = {b: UnitStore.key(spec, mode, seed, b) for b in blocks}
+            keys += ukeys.values()
+            todo = [b for b in blocks if not (resume and store.done(ukeys[b]))]
+            if not todo:
+                print(f"[resume] {tag0}/s{seed}: all {len(blocks)} units done", flush=True)
+                continue
+            ctx = _Ctx(spec, seed, mode, n_attack, device, source)
+            try:
+                for b in todo:
+                    t0 = time.perf_counter()
+                    payload = _run_block(ctx, b)
+                    payload.update(block=b, spec=spec, seed=seed, mode=mode, seconds=round(time.perf_counter() - t0, 3))
+                    store.save(ukeys[b], payload)
+                    print(f"[unit] {tag0}/s{seed}/{b}: {payload['seconds']:.1f}s", flush=True)
+            except RuntimeError as exc:  # real dataset unavailable -> recorded, never substituted
+                skipped.append({"run": tag0, "reason": str(exc)[:300]})
+                print(f"[skip] {tag0}: {str(exc)[:120]}", flush=True)
+                break
+    return export(out, mode, seeds, [store.load(k) for k in keys if store.done(k)], skipped)
+
+
+def _rebuild_store(out: Path, units: list[dict[str, Any]], libs: dict[str, str]) -> None:
+    """The SQLite/Parquet store is derived data: rebuilt from the unit files on every export."""
+    for p in (out / "paper_results.db",):
+        p.unlink(missing_ok=True)
+    shutil.rmtree(out / "parquet", ignore_errors=True)
+    rs = ResultsStore(str(out / "paper_results.db"), str(out / "parquet"))
+    for u in units:
+        s, seed = u["spec"], u["seed"]
+        cfg_hash = compute_config_hash({"spec": s, "mode": u["mode"], "seed": seed})
+        run_id = f"paper_{s['dataset']}_{s['model']}_s{seed}"
+        if u["block"] == "train":
+            r = u["row"]
+            rs.log_run(run_id=run_id, config_hash=cfg_hash, experiment_name="paper_v2", stage="experiment",
+                       mode=u["mode"], modality=r["modality"], dataset=r["dataset"], model_name=r["model"], seed=seed,
+                       primary_metric=r["primary_metric"], clean_score=r["clean_primary"],
+                       clean_accuracy=r["clean_accuracy"], macro_f1=r["macro_f1"], latency_ms=r["latency_ms"] or 0.0,
+                       config_dict={"spec": s, "mode": u["mode"], "seed": seed, "source": r["source"]},
+                       library_versions=libs, sync_parquet=False)
+        if u.get("findings"):
+            persist_findings(rs, run_id=run_id, config_hash=cfg_hash, modality=s["modality"], dataset_name=s["dataset"],
+                             model_name=s["model"], seed=seed, findings=u["findings"], lib_versions=libs)
+    rs.sync_all_parquet()
+
+
 class _Collector:
-    """Holds per-run arrays for each hypothesis; one list entry per run (outer bootstrap unit)."""
+    """Per-run arrays per hypothesis key (outer bootstrap unit) and the seeds behind them."""
 
-    def __init__(self) -> None:
-        self.g: dict[str, list[np.ndarray]] = {}
-
-    def add(self, key: str, arr: Any) -> None:
-        if arr is not None and len(np.atleast_1d(arr)):
-            self.g.setdefault(key, []).append(np.asarray(arr, float))
+    def __init__(self, units: list[dict[str, Any]]) -> None:
+        self.g: dict[str, list[np.ndarray]] = defaultdict(list)
+        self.seeds: dict[str, set] = defaultdict(set)
+        for u in units:
+            for c in u.get("collect", []):
+                a = np.asarray(c["data"], float)
+                if a.size:
+                    self.g[c["key"]].append(a)
+                    self.seeds[c["key"]].update(c["seeds"])
 
     def get(self, *keys: str) -> dict[str, list[np.ndarray]] | None:
         return {k: self.g[k] for k in keys} if all(k in self.g for k in keys) else None
 
+    def n_seeds(self, *keys: str) -> int:
+        return min((len(self.seeds[k]) for k in keys if k in self.seeds), default=0)
 
-def _run_one(spec: dict, seed: int, mode: str, n_attack: int, col: _Collector, device: str) -> dict:
-    mod, ds_name, m_name = spec["modality"], spec["dataset"], spec["model"]
-    ds = load_dataset(DataConfig(name=ds_name, modality=mod, source="real", max_train_samples=spec["n_tr"],
-                                 max_test_samples=spec["n_te"]), seed=seed)
-    mcfg = ModelConfig(name=m_name, epochs=spec.get("epochs", 3), learning_rate=spec.get("lr", 1e-3),
-                       batch_size=spec.get("bs", 64), hidden_dims=[128, 64], n_estimators=200, max_depth=6)
-    set_global_seed(seed)
-    t0 = time.perf_counter()
-    target = train_model(ds, mcfg, seed=seed, device=device)
-    correct = _robust(target, ds.X_test, ds.y_test)
-    from arena.core.runner import evaluate_target
-
-    clean = evaluate_target(target, ds.X_test, ds.y_test, ds.primary_metric)
-    row = {"modality": mod, "dataset": ds_name, "model": m_name, "seed": seed,
-           "source": ds.metadata.get("source"), "primary_metric": ds.primary_metric,
-           "clean_primary": clean["primary"], "clean_accuracy": clean["accuracy"],
-           "macro_f1": clean["macro_f1"], "latency_ms": clean["latency_ms_per_sample"],
-           "n_train": len(ds.y_train), "n_test": len(ds.y_test), "train_seconds": time.perf_counter() - t0}
-    col.add(f"clean|{mod}|{ds_name}|{m_name}", correct)
-
-    # ---- threat portfolio (all four families; "not applicable" rows keep their reason) ----
-    eps = {"image": [IMG_EPS, 2 * IMG_EPS], "tabular": [0.1, 0.3], "text": [0.1, 0.2]}[mod]
-    frozen = bool(target.metadata.get("frozen"))
-    attacks = (["textfooler", "deepwordbug", "corruption_suite", "distribution_shift", "label_flip", "backdoor"]
-               if mod == "text" else
-               ["fgsm", "pgd", "square", "hopskipjump", "corruption_suite", "distribution_shift", "label_flip", "backdoor"])
-    findings = []
-    for name in attacks:
-        fam = get_attack(name).family
-        e = [0.05] if fam == "poisoning" else [0.0] if fam == "shift" else [0.1, 0.25] if fam == "corruption" else eps
-        findings += evaluate_attack_portfolio(
-            target, ds, attacks=[name], epsilons=e, max_queries=(30 if frozen else 100) * n_attack,
-            seed=seed, device=device, model_config=mcfg, n_samples=(min(n_attack, 50) if frozen else n_attack))
-    for f in findings:
-        f.update(modality=mod, dataset=ds_name, model=m_name, seed=seed)
-
-    # ---- H1: black-box evasion at the standard budget ----
-    h1_attack, h1_eps = ("textfooler", 0.1) if mod == "text" else ("square", IMG_EPS if mod == "image" else 0.1)
-    h1 = next((f for f in findings if f["attack_name"] == h1_attack and f["status"] == "ok"
-               and abs((f["epsilon"] or 0) - h1_eps) < 1e-9), None)
-    if h1:
-        col.add(f"h1|{mod}", _sev_values(h1["per_sample_success"], h1_attack))
-
-    X_pool, y_pool, _ = select_attack_subset(target, ds.X_test, ds.y_test, max_samples=n_attack, seed=seed)
-
-    # ---- H2: adversarial-training clean cost (images, tabular MLP) ----
-    if (mod == "image" and m_name == "resnet18") or (mod == "tabular" and m_name == "mlp"):
-        at_eps = IMG_EPS if mod == "image" else 0.1
-        from arena.defences import AdversarialTrainingDefence
-
-        at = AdversarialTrainingDefence(epsilon=at_eps).apply(target, ds, seed=seed, device=device)
-        col.add(f"h2|{'image' if mod == 'image' else 'tabular'}", correct - _robust(at, ds.X_test, ds.y_test))
-        row["at_clean_accuracy"] = float(_robust(at, ds.X_test, ds.y_test).mean())
-
-        # ---- H4: cross-family protection (AT vs backdoor, spectral filter vs PGD) ----
-        # H4 needs a non-trivial undefended impact: tabular at 0.3 sigma (0.1 sigma flips ~2%).
-        b_pgd = AttackBudget(epsilon=IMG_EPS if mod == "image" else 0.3, steps=10, max_queries=10**9, seed=seed, n_samples=n_attack)
-        b_bd = AttackBudget(epsilon=0.05, seed=seed, extra={"device": device})  # victim config from metadata
-        spec_t = compose_defences(["spectral_signatures"], target, ds, seed=seed, device=device)
-        s = {}
-        for lab, tgt in (("none", target), ("at", at), ("spectral", spec_t)):
-            s[("pgd", lab)] = get_attack("pgd").run(tgt, ds, b_pgd, X_eval=X_pool, y_eval=y_pool).robust_metric
-            s[("bd", lab)] = get_attack("backdoor").run(tgt, ds, b_bd).attack_success_rate
-        # protection on impact scale: 1 - RA is the evasion impact, ASR is the backdoor impact
-        imp = {k: (1 - v if k[0] == "pgd" else v) for k, v in s.items()}
-        # Protection undefined (NaN) when the undefended impact is < 0.1: ratios of noise.
-        prot = lambda thr, d: (imp[(thr, "none")] - imp[(thr, d)]) / imp[(thr, "none")] if imp[(thr, "none")] >= 0.1 else np.nan  # noqa: E731
-        p4 = [prot("bd", "at"), prot("pgd", "spectral"), prot("pgd", "at"), prot("bd", "spectral")]
-        row["h4"] = {"impacts": {f"{k[0]}|{k[1]}": round(v, 4) for k, v in imp.items()},
-                     "P_at_backdoor": p4[0], "P_spectral_pgd": p4[1], "P_at_pgd": p4[2], "P_spectral_backdoor": p4[3]}
-        col.add(f"h4|{mod}", np.array([p4]))
-
-    # ---- H3: preprocessing control, oblivious vs adaptive (images) ----
-    if mod == "image" and m_name == "resnet18":
-        b = AttackBudget(epsilon=IMG_EPS, steps=20, max_queries=10**9, seed=seed, n_samples=n_attack)
-        base_res = get_attack("pgd").run(target, ds, b, X_eval=X_pool, y_eval=y_pool)
-        prep = compose_defences(["input_preprocessing"], target, ds, seed=seed, device=device)
-        oblivious = _robust(prep, base_res.X_adv.astype(np.float32), y_pool)
-        adaptive = get_attack("bpda_adaptive").run(prep, ds, b, X_eval=X_pool, y_eval=y_pool)
-        col.add("h3", np.c_[_robust(target, base_res.X_adv.astype(np.float32), y_pool), oblivious,
-                            _robust(prep, adaptive.X_adv.astype(np.float32), y_pool)])
-
-    # ---- H5: trees vs MLP on tabular (identical black-box attack) ----
-    if mod == "tabular" and m_name in ("xgboost", "mlp"):
-        for e, tag in ((0.05, "small"), (0.3, "large")):
-            r = get_attack("square").run(target, ds, AttackBudget(epsilon=e, max_queries=100 * n_attack,
-                                                                    seed=seed, n_samples=n_attack),
-                                         X_eval=X_pool, y_eval=y_pool)
-            col.add(f"h5|{m_name}|{tag}", r.per_sample_success)
-
-    # ---- H6: bandit vs round-robin (one seed per target keeps CPU cost bounded) ----
-    if mod in ("tabular", "image") and seed == 0:
-        bm = benchmark_bandit(target, ds, seeds=list(range(5)), query_budget=40 * n_attack * 14,
-                              n_pool=min(n_attack, 200), queries_per_sample=50)
-        col.add("h6", np.array([[r["ucb_queries"], r["rr_queries"]] for r in bm["runs"]], float))
-        row["bandit"] = bm
-    return {"row": row, "findings": findings}
+    @staticmethod
+    def n_finite(runs: list[np.ndarray], cols: list[int]) -> int:
+        """Runs whose per-run statistic is defined (any finite value among `cols`)."""
+        return sum(bool(np.isfinite(np.asarray(a, float).reshape(-1, np.shape(a)[-1])[:, cols]).any()) for a in runs)
 
 
-def _hypotheses(col: _Collector) -> list[dict[str, Any]]:
+DIAGONALS = [("adversarial_training", "pgd", 2), ("spectral_signatures", "backdoor", 3),
+             ("loss_poison_filter", "backdoor", 4)]
+
+
+def defence_sanity(col: _Collector) -> list[dict[str, Any]]:
+    """A4: on-diagonal protection of each defence against its own threat, per modality and pooled."""
+    h4 = {k: v for k, v in col.g.items() if k.startswith("h4|")}
+    groups = {k.split("|")[1]: v for k, v in h4.items()}
+    if h4:
+        groups["pooled"] = [a for v in h4.values() for a in v]
+    rows = []
+    for scope, runs in groups.items():
+        for name, threat, j in DIAGONALS:
+            n_def = _Collector.n_finite(runs, [j])
+            ci = hierarchical_bootstrap({"h4": runs}, lambda m, j=j: m["h4"][j])
+            ok = bool(np.isfinite(ci["ci_low"]) and ci["ci_low"] > 0)
+            status = "insufficient data" if n_def < 3 else "effective" if ok else "ineffective"
+            rows.append({"scope": scope, "defence": name, "own_threat": threat, "protection": ci["estimate"],
+                         "ci_low": ci["ci_low"], "ci_high": ci["ci_high"], "n_runs": len(runs), "n_defined": n_def,
+                         "status": status, "unit": ci["unit"]})
+    return rows
+
+
+def _hypotheses(col: _Collector, sanity: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out = []
 
-    def add(hid, statement, groups, stat, thr, direction, note):
+    def add(hid, statement, keys, stat, thr, direction, note, finite_cols=None):
+        groups = col.get(*keys) if keys else None
         if groups is None:
             out.append({"id": hid, "statement": statement, "verdict": "NOT RUN",
                         "evidence": "required runs unavailable (see skipped list)"})
             return
+        n = col.n_seeds(*keys)
+        if finite_cols is not None:  # runs whose statistic is undefined do not count as evidence
+            n = min(n, _Collector.n_finite(groups[keys[0]], finite_cols))
         ci = hierarchical_bootstrap(groups, stat, n_boot=2000)
-        out.append({"id": hid, "statement": statement, "verdict": verdict(ci, thr, direction),
+        out.append({"id": hid, "statement": statement, "verdict": decide(ci, thr, direction, n),
                     "effect": ci["estimate"], "ci_low": ci["ci_low"], "ci_high": ci["ci_high"],
-                    "threshold": f"{direction} {thr}", "bootstrap_unit": ci["unit"], "evidence": note})
+                    "threshold": f"{direction} {thr}", "n_seeds": n, "bootstrap_unit": ci["unit"], "evidence": note})
 
     add("H1", "Text models have the highest evasion severity at equal visibility.",
-        col.get("h1|text", "h1|image", "h1|tabular"),
-        lambda m: m["h1|text"] - max(m["h1|image"], m["h1|tabular"]), 0.0, ">",
+        ["h1|text", "h1|image", "h1|tabular"], lambda m: m["h1|text"] - max(m["h1|image"], m["h1|tabular"]), 0.0, ">",
         "S_text - max(S_image, S_tabular), black-box evasion at standard budgets")
     add("H2", "Adversarial training costs more clean accuracy on images than on tabular MLPs.",
-        col.get("h2|image", "h2|tabular"), lambda m: m["h2|image"] - m["h2|tabular"], 0.0, ">",
+        ["h2|image", "h2|tabular"], lambda m: m["h2|image"] - m["h2|tabular"], 0.0, ">",
         "clean-accuracy drop (image) - drop (tabular MLP), paired per sample")
 
     def retained(m):
         ra_b, ra_o, ra_a = m["h3"]
         return (ra_a - ra_b) / (ra_o - ra_b) if (ra_o - ra_b) > 0.02 else np.nan
 
-    add("H3", "Input preprocessing loses most of its benefit under adaptive attack.", col.get("h3"),
+    add("H3", "Input preprocessing loses most of its benefit under adaptive attack.", ["h3"],
         retained, 0.5, "<", "fraction of oblivious-attack benefit retained under BPDA")
-    h4 = {k: v for k, v in col.g.items() if k.startswith("h4|")}
+    h4_keys = sorted(k for k in col.g if k.startswith("h4|"))
+    if h4_keys:
+        col.g["h4"] = [a for k in h4_keys for a in col.g[k]]
+        col.seeds["h4"] = set().union(*(col.seeds[k] for k in h4_keys))
     add("H4", "Evasion defences give little protection against poisoning and vice versa.",
-        {"h4": [a for v in h4.values() for a in v]} if h4 else None,
-        lambda m: np.nanmax([m["h4"][0], m["h4"][1]]), 0.2, "<",
-        "max(P(AT->backdoor), P(spectral->PGD)); diagonal controls in the JSON")
-    g5 = col.get("h5|mlp|small", "h5|xgboost|small", "h5|xgboost|large")
+        ["h4"] if h4_keys else [], lambda m: np.nanmax([m["h4"][0], m["h4"][1]]), 0.2, "<",
+        "max(P(AT->backdoor), P(spectral->PGD)); valid only if diagonal controls pass", finite_cols=[0, 1])
+    if h4_keys:
+        pooled = {r["defence"]: r for r in sanity if r["scope"] == "pooled"}
+        diag = [pooled[d] for d in ("adversarial_training", "spectral_signatures")]
+        out[-1]["diagonal_controls"] = [r for r in sanity if r["scope"] == "pooled"]
+        if any(r["status"] == "ineffective" for r in diag):
+            out[-1]["verdict"] = "INVALID (diagonal control failed)"
+            out[-1]["ineffective_defences"] = [r["defence"] for r in diag if r["status"] == "ineffective"]
+        elif any(r["status"] == "insufficient data" for r in diag):
+            out[-1]["verdict"] = "INSUFFICIENT DATA (diagonal control)"
+    g5 = ["h5|mlp|small", "h5|xgboost|small", "h5|xgboost|large"]
     add("H5a", "GBDTs resist small-budget attacks better than an MLP.", g5,
         lambda m: m["h5|mlp|small"] - m["h5|xgboost|small"], 0.0, ">", "impact(MLP) - impact(XGB) at 0.05 sigma")
     add("H5b", "...but fall to constraint-aware attacks.", g5,
         lambda m: m["h5|xgboost|large"], 0.5, ">", "XGB impact, constraint-aware Square at 0.3 sigma")
     add("H6", "UCB reaches 95% of worst-case severity with >=40% fewer queries than the fixed suite.",
-        col.get("h6"), lambda m: 1 - m["h6"][0] / m["h6"][1], 0.4, ">",
+        ["h6"], lambda m: 1 - m["h6"][0] / m["h6"][1], 0.4, ">",
         "query reduction 1 - mean(q_UCB)/mean(q_RR) (ratio of means; censored runs charged the budget)")
-    if h4:
-        diag = hierarchical_bootstrap({"h4": [a for v in h4.values() for a in v]}, lambda m: np.nanmin([m["h4"][2], m["h4"][3]]))
-        out[3]["diagonal_control_min_protection"] = diag
     return out
 
 
-def run_paper(mode: str = "fast", out_dir: str | Path = "outputs/paper", seeds: list[int] | None = None,
-              only: list[str] | None = None, device: str = "cpu") -> dict[str, Any]:
-    """Run the matrix, persist every finding (keyed by config hash), and test H1-H6."""
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    seeds = seeds or [0, 1, 2]
-    n_attack = 100 if mode == "fast" else 1000
-    store = ResultsStore(str(out / "paper_results.db"), str(out / "parquet"))
+def export(out: Path, mode: str, seeds: list[int], units: list[dict[str, Any]],
+           skipped: list[dict[str, str]]) -> dict[str, Any]:
+    """Write every table from the unit files (deterministic tables carry no wall-clock times)."""
     libs = collect_library_versions()
-    col, rows, findings, skipped = _Collector(), [], [], []
-    for spec in matrix(mode):
-        if only and spec["dataset"] not in only:
-            continue
-        for seed in seeds:
-            tag = f"{spec['dataset']}/{spec['model']}/s{seed}"
-            try:
-                res = _run_one(spec, seed, mode, n_attack, col, device)
-            except RuntimeError as exc:  # real dataset unavailable -> recorded, never substituted
-                skipped.append({"run": tag, "reason": str(exc)[:300]})
-                print(f"[skip] {tag}: {str(exc)[:120]}", flush=True)
-                break
-            r = res["row"]
-            cfg_hash = compute_config_hash({"spec": spec, "mode": mode, "seed": seed})
-            run_id = new_run_id(f"paper_{spec['dataset']}_{spec['model']}_s{seed}")
-            store.log_run(run_id=run_id, config_hash=cfg_hash, experiment_name="paper", stage="experiment",
-                          mode=mode, modality=r["modality"], dataset=r["dataset"], model_name=r["model"],
-                          seed=seed, primary_metric=r["primary_metric"], clean_score=r["clean_primary"],
-                          clean_accuracy=r["clean_accuracy"], macro_f1=r["macro_f1"], latency_ms=r["latency_ms"],
-                          config_dict={"spec": spec, "mode": mode, "seed": seed, "source": r["source"]},
-                          library_versions=libs, sync_parquet=False)
-            persist_findings(store, run_id=run_id, config_hash=cfg_hash, modality=r["modality"],
-                             dataset_name=r["dataset"], model_name=r["model"], seed=seed,
-                             findings=res["findings"], lib_versions=libs)
-            rows.append(r)
-            findings += res["findings"]
-            print(f"[done] {tag}: clean={r['clean_primary']:.3f} ({r['source']})", flush=True)
-    store.sync_all_parquet()
-    return export(out, mode, seeds, rows, findings, skipped, _hypotheses(col), libs)
-
-
-def export(out: Path, mode, seeds, rows, findings, skipped, hyps, libs) -> dict[str, Any]:
-    """Write summary CSV/LaTeX, findings CSV, hypotheses JSON and the analysis notebook."""
-    runs = pd.DataFrame([{k: v for k, v in r.items() if k != "bandit"} for r in rows])
+    _rebuild_store(out, units, libs)
+    rows = [u["row"] for u in units if u["block"] == "train"]
+    findings = [f for u in units for f in u.get("findings", [])]
+    col = _Collector(units)
+    sanity = defence_sanity(col)
+    hyps = _hypotheses(col, sanity)
+    timing_cols = ["train_seconds", "latency_ms"]
+    runs = pd.DataFrame(rows)
     summary = pd.DataFrame()
     if len(runs):
+        runs = runs.sort_values(["modality", "dataset", "model", "seed"]).reset_index(drop=True)
         summary = runs.groupby(["modality", "dataset", "model", "source", "primary_metric"]).agg(
             clean_mean=("clean_primary", "mean"), clean_std=("clean_primary", "std"),
+            balanced_accuracy=("balanced_accuracy", "mean"), majority_baseline=("majority_primary", "mean"),
             n_seeds=("seed", "nunique")).reset_index()
         summary["published"] = [PUBLISHED.get((d, m)) for d, m in zip(summary.dataset, summary.model)]
         summary["gap_to_published"] = summary["clean_mean"] - summary["published"]
-        fdf = pd.DataFrame(findings)
+        runs.drop(columns=timing_cols, errors="ignore").to_csv(out / "runs.csv", index=False)
+    if findings:
+        fdf = pd.DataFrame(findings).sort_values(["modality", "dataset", "model", "seed", "attack_name", "epsilon"],
+                                                 na_position="last")
         ok = fdf[fdf.status == "ok"]
-        worst = ok.groupby(["dataset", "model", "seed"]).severity_score.max().groupby(["dataset", "model"]).agg(["mean", "std"])
-        summary = summary.merge(worst.rename(columns={"mean": "worst_sev_mean", "std": "worst_sev_std"}),
-                                left_on=["dataset", "model"], right_index=True, how="left")
-        fdf.drop(columns=["details", "per_sample_success"], errors="ignore").to_csv(out / "findings.csv", index=False)
-        runs.to_csv(out / "runs.csv", index=False)
+        if len(ok) and len(summary):
+            worst = ok.groupby(["dataset", "model", "seed"]).severity_score.max().groupby(["dataset", "model"]).agg(["mean", "std"])
+            summary = summary.merge(worst.rename(columns={"mean": "worst_sev_mean", "std": "worst_sev_std"}),
+                                    left_on=["dataset", "model"], right_index=True, how="left")
+        fdf.drop(columns=["details", "per_sample_success", "elapsed_seconds"], errors="ignore").to_csv(
+            out / "findings.csv", index=False)
     summary.to_csv(out / "results_summary.csv", index=False)
-    (out / "results_summary.tex").write_text(summary.to_latex(index=False, float_format="%.3f", na_rep="--"),
-                                             encoding="utf-8")
-    bandit = [{"dataset": r["dataset"], "model": r["model"], **b} for r in rows
-              for b in r.get("bandit", {}).get("runs", [])]
+    (out / "results_summary.tex").write_text(summary.to_latex(index=False, float_format="%.3f", na_rep="--"), encoding="utf-8")
+    pd.DataFrame(sanity).to_csv(out / "defence_sanity.csv", index=False)
+    pd.DataFrame([{"dataset": u["spec"]["dataset"], "model": u["spec"]["model"], "seed": u["seed"], "block": u["block"],
+                   "seconds": u.get("seconds")} for u in units]).to_csv(out / "unit_timings.csv", index=False)
+    bandit = [{"dataset": u["spec"]["dataset"], "model": u["spec"]["model"], **b} for u in units
+              if u["block"] == "bandit" for b in u["extra"]["bandit"]["runs"]]
     pd.DataFrame(bandit).to_csv(out / "bandit_benchmark.csv", index=False)
     payload = {"mode": mode, "seeds": seeds, "bootstrap_unit": "runs (outer) > samples (inner)",
-               "decision_rule": "ACCEPT/REJECT only if the 95% CI excludes the threshold",
-               "hypotheses": hyps, "skipped": skipped, "library_versions": libs,
+               "decision_rule": "ACCEPT/REJECT only if the 95% CI excludes the threshold; "
+                                "INSUFFICIENT DATA with < 3 seeds",
+               "hypotheses": hyps, "defence_sanity": sanity, "skipped": skipped, "library_versions": libs,
+               "n_units": len(units),
                "limitations": [x.strip() for x in __doc__.split("KNOWN LIMITATIONS")[1].split(";")]}
-    (out / "hypotheses.json").write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+    (out / "hypotheses.json").write_text(json.dumps(_jsonable(payload), indent=2, default=str), encoding="utf-8")
     _notebook(out)
     _results_md(out, payload, summary)
     for h in hyps:
@@ -350,16 +605,20 @@ def _results_md(out: Path, payload: dict[str, Any], summary: pd.DataFrame) -> No
     lines = [f"# ARENA results ({payload['mode']} mode, seeds {payload['seeds']})", "",
              "Generated by `arena reproduce --paper`; do not edit by hand.", "",
              f"Decision rule: {payload['decision_rule']}. Bootstrap: {payload['bootstrap_unit']}.", "",
-             "## Hypotheses", "", "| H | Verdict | Effect | 95% CI | Threshold | Statistic |",
-             "|---|---|---|---|---|---|"]
+             "## Hypotheses", "", "| H | Verdict | Effect | 95% CI | Threshold | Seeds | Statistic |",
+             "|---|---|---|---|---|---|---|"]
     for h in payload["hypotheses"]:
         ci = f"[{h['ci_low']}, {h['ci_high']}]" if "ci_low" in h else "--"
         lines.append(f"| {h['id']} | **{h['verdict']}** | {h.get('effect', '--')} | {ci} | "
-                     f"{h.get('threshold', '--')} | {h['evidence']} |")
+                     f"{h.get('threshold', '--')} | {h.get('n_seeds', '--')} | {h['evidence']} |")
+    lines += ["", "## Defence sanity (own-threat protection, pooled)", "",
+              "| Defence | Own threat | Protection | 95% CI | Status |", "|---|---|---|---|---|"]
+    lines += [f"| {r['defence']} | {r['own_threat']} | {r['protection']} | [{r['ci_low']}, {r['ci_high']}] | {r['status']} |"
+              for r in payload["defence_sanity"] if r["scope"] == "pooled"]
     lines += ["", "## Clean baselines and worst-case severity", ""]
     if len(summary):
-        cols = ["modality", "dataset", "model", "primary_metric", "clean_mean", "clean_std",
-                "published", "gap_to_published", "worst_sev_mean", "n_seeds"]
+        cols = ["modality", "dataset", "model", "primary_metric", "clean_mean", "clean_std", "balanced_accuracy",
+                "majority_baseline", "published", "gap_to_published", "worst_sev_mean", "n_seeds"]
         t = summary[[c for c in cols if c in summary]].round(3).astype(str)
         lines += ["| " + " | ".join(t.columns) + " |", "|" + "---|" * len(t.columns)]
         lines += ["| " + " | ".join(r) + " |" for r in t.values.tolist()]
@@ -379,12 +638,13 @@ def _notebook(out: Path) -> None:
         "summary = pd.read_csv('results_summary.csv'); findings = pd.read_csv('findings.csv')\n"
         "hyp = json.load(open('hypotheses.json'))\nsummary",
         "pd.DataFrame(hyp['hypotheses'])[['id','verdict','effect','ci_low','ci_high','threshold','evidence']]",
+        "pd.DataFrame(hyp['defence_sanity'])",
         "pd.DataFrame(hyp['skipped'])",
         "ok = findings[findings.status == 'ok']\n"
         "px.box(ok, x='family', y='severity_score', color='modality', points='all',\n"
         "       title='ML-Severity by threat family and modality (all seeds)')",
-        "heat = ok.groupby(['family','modality']).severity_score.max().unstack()\n"
-        "px.imshow(heat, text_auto='.1f', title='Worst-case severity: threat family x modality')",
+        "heat = ok.groupby(['family','model']).severity_score.max().unstack()\n"
+        "px.imshow(heat, text_auto='.1f', title='Worst-case severity: threat family x model')",
         "bandit = pd.read_csv('bandit_benchmark.csv')\n"
         "bandit.assign(reduction=1 - bandit.ucb_queries / bandit.rr_queries).groupby(['dataset','model']).reduction.describe()",
     ]

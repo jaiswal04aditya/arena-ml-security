@@ -55,19 +55,35 @@ class InputConstraints:
     text_min_similarity: float = 0.7
     text_max_edit_ratio: float = 0.25
 
+    def box(self, X_orig: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Per-sample valid box: the declared range widened to contain the original point.
+
+        DECISIONS (Phase A1): the range comes from the TRAINING split, so a test row can lie
+        outside it; clipping such a row would move it arbitrarily far (synthetic adult: 1.37 sigma
+        at eps 0.3). The box never forces a move away from the original value.
+        """
+        orig = np.asarray(X_orig, dtype=np.float64)
+        cmin = -np.inf if self.clip_min is None else np.asarray(self.clip_min, dtype=np.float64)
+        cmax = np.inf if self.clip_max is None else np.asarray(self.clip_max, dtype=np.float64)
+        return np.minimum(cmin, orig), np.maximum(cmax, orig)
+
     def project_tabular(self, X_adv: np.ndarray, X_orig: np.ndarray) -> np.ndarray:
         """Project perturbed tabular samples back into the valid domain."""
         out = np.array(X_adv, dtype=np.float64, copy=True)
         orig = np.asarray(X_orig, dtype=np.float64)
 
         if self.clip_min is not None or self.clip_max is not None:
-            cmin = -np.inf if self.clip_min is None else self.clip_min
-            cmax = np.inf if self.clip_max is None else self.clip_max
-            out = np.clip(out, cmin, cmax)
+            out = np.clip(out, *self.box(orig))
 
+        # DECISIONS (Phase A1): integer features round TOWARD the original value (truncate the
+        # change), never to nearest. Nearest rounding turned a 0.77-unit step into 1 unit and broke
+        # the L-inf budget (adult: realised 0.39 sigma at eps 0.3, 1.17 sigma at eps 1.0).
+        # Truncation never grows |delta|, so the epsilon ball and the box are both preserved.
         for idx in self.integer_indices:
             if 0 <= idx < out.shape[1]:
-                out[:, idx] = np.rint(out[:, idx])
+                o = orig[:, idx]
+                out[:, idx] = np.where(np.isclose(o, np.rint(o)), o + np.trunc(out[:, idx] - o + 1e-9 * np.sign(out[:, idx] - o)),
+                                       np.rint(out[:, idx]))
 
         for idx, allowed in self.categorical_domains.items():
             if 0 <= idx < out.shape[1] and len(allowed) > 0:
@@ -106,12 +122,8 @@ class InputConstraints:
             "one_hot": 0,
         }
 
-        if self.clip_min is not None:
-            cmin = np.asarray(self.clip_min, dtype=np.float64)
-            violations["range"] += int(np.sum(adv < cmin - tol))
-        if self.clip_max is not None:
-            cmax = np.asarray(self.clip_max, dtype=np.float64)
-            violations["range"] += int(np.sum(adv > cmax + tol))
+        cmin, cmax = self.box(orig)
+        violations["range"] += int(np.sum(adv < cmin - tol)) + int(np.sum(adv > cmax + tol))
 
         for idx in self.immutable_indices:
             if 0 <= idx < adv.shape[1]:
@@ -240,8 +252,13 @@ class Target(ABC):
         return _ensure_proba(probs, self.num_classes)
 
     def predict(self, X: Any) -> np.ndarray:
-        """Return predicted class labels (argmax of predict_proba)."""
-        return np.argmax(self.predict_proba(X), axis=1)
+        """Return predicted labels: argmax, or P(class 1) >= metadata["decision_threshold"] for
+        binary targets whose threshold was tuned on validation data (imbalanced tasks)."""
+        p = self.predict_proba(X)
+        t = self.metadata.get("decision_threshold")
+        if t is not None and self.num_classes == 2:
+            return (p[:, 1] >= float(t)).astype(int)
+        return np.argmax(p, axis=1)
 
     @property
     def has_gradients(self) -> bool:

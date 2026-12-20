@@ -22,9 +22,37 @@ def train_model(
 
     The exact `ModelConfig` is stored in `target.metadata["model_config"]` so defences retrain
     with the baseline's schedule (otherwise clean-accuracy costs are confounded with it).
+
+    DECISIONS (Phase A2, P6a): on imbalanced binary tabular tasks the model is fit on a stratified
+    80% of the training data and its decision threshold is chosen to maximise macro-F1 on the
+    other 20% (`metadata["decision_threshold"]`, used by `Target.predict` and so by every attack's
+    success check). Tuning on the fitting data would be optimistic (random forests memorise it);
+    argmax at 0.5 left bank_marketing models near the majority-class baseline. Poisoned
+    retraining goes through the same path, so the victim also tunes on its (poisoned) data.
     """
+    if dataset.modality.value == "tabular" and dataset.is_imbalanced and dataset.num_classes == 2:
+        return _train_thresholded(dataset, config, seed, device, X_override, y_override)
     target = _dispatch(dataset, config, seed, device, X_override, y_override)
     target.metadata["model_config"] = config.model_dump()
+    return target
+
+
+def _train_thresholded(dataset, config, seed, device, X_override, y_override) -> Target:  # noqa: ANN001
+    import numpy as np
+    from sklearn.metrics import f1_score
+    from sklearn.model_selection import train_test_split
+
+    X = np.asarray(dataset.X_train if X_override is None else X_override)
+    y = np.asarray(dataset.y_train if y_override is None else y_override, dtype=int)
+    fit_idx, val_idx = train_test_split(np.arange(len(y)), test_size=0.2, stratify=y, random_state=seed)
+    target = _dispatch(dataset, config, seed, device, X[fit_idx], y[fit_idx])
+    p = target.predict_proba(X[val_idx])[:, 1]
+    grid = np.unique(np.quantile(p, np.linspace(0.01, 0.99, 99)))
+    scores = [f1_score(y[val_idx], (p >= t).astype(int), average="macro", zero_division=0) for t in grid]
+    t_best = float(grid[int(np.argmax(scores))]) if len(grid) else 0.5
+    target.reset_queries()
+    target.metadata.update(model_config=config.model_dump(), decision_threshold=t_best,
+                           threshold_val_macro_f1=float(max(scores, default=0.0)), threshold_val_n=int(len(val_idx)))
     return target
 
 

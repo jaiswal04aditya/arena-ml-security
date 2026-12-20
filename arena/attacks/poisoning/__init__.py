@@ -199,7 +199,7 @@ class BackdoorPoisonAttack(Attack):
         y_eval: np.ndarray | None = None,
     ) -> AttackResult:
         t0 = time.perf_counter()
-        rate = float(np.clip(budget.epsilon, 0.01, 0.30))
+        rate = float(np.clip(budget.epsilon, 0.0005, 0.30))  # C2 sweeps 0.1%..5%
         target_class = int(budget.extra.get("target_class", 0))
         X_p, y_p, poison_idx = poison_backdoor(
             dataset.X_train,

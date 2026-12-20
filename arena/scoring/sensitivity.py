@@ -143,6 +143,21 @@ def hierarchical_bootstrap(
             "n_boot": int(len(boots)), "unit": "seeds>samples", "confidence": confidence}
 
 
+MIN_SEEDS = 3
+
+
+def decide(ci: dict[str, Any], threshold: float, direction: str, n_seeds: int, min_seeds: int = MIN_SEEDS) -> str:
+    """Pre-registered rule plus a data-sufficiency gate.
+
+    DECISIONS (Phase A5, P7): with fewer than `min_seeds` independent runs the outer bootstrap
+    cannot represent run-to-run variance (one seed gives a zero-width CI), so the verdict is
+    "INSUFFICIENT DATA" whatever the CI says. The estimate and CI are still reported.
+    """
+    if n_seeds < min_seeds:
+        return "INSUFFICIENT DATA"
+    return verdict(ci, threshold, direction)
+
+
 def verdict(ci: dict[str, Any], threshold: float, direction: str = ">") -> str:
     """ACCEPT if the whole CI lies on the hypothesised side of `threshold`, REJECT if it lies
     wholly on the other side, else INCONCLUSIVE (pre-registered decision rule)."""
