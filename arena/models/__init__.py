@@ -30,6 +30,9 @@ def train_model(
     argmax at 0.5 left bank_marketing models near the majority-class baseline. Poisoned
     retraining goes through the same path, so the victim also tunes on its (poisoned) data.
     """
+    from arena.core.config import set_global_seed
+
+    set_global_seed(seed)  # training is a function of `seed` alone, whoever calls it (defences, poisoning)
     if dataset.modality.value == "tabular" and dataset.is_imbalanced and dataset.num_classes == 2:
         return _train_thresholded(dataset, config, seed, device, X_override, y_override)
     target = _dispatch(dataset, config, seed, device, X_override, y_override)
@@ -57,6 +60,12 @@ def _train_thresholded(dataset, config, seed, device, X_override, y_override) ->
 
 
 def _dispatch(dataset, config, seed, device, X_override, y_override) -> Target:  # noqa: ANN001
+    if config.name.startswith("zoo:"):
+        if X_override is not None or y_override is not None:
+            raise ValueError("Zoo checkpoints are frozen published models and cannot be retrained here.")
+        from arena.models.zoo import load_zoo_target
+
+        return load_zoo_target(config.name[4:], dataset, device=device)
     if dataset.modality.value == "tabular":
         return train_tabular_model(
             dataset, config, seed=seed, device=device, X_override=X_override, y_override=y_override

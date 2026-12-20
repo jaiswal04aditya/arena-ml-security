@@ -48,6 +48,18 @@ DECISIONS (research-upgrade, Phase A)
 * Poisoning rates (C2): backdoor at 0.1/0.5/1/5% so a "minimum rate for 50% ASR" can be computed;
   label flip at 1/5/10%. H4 keeps its pre-registered 5% backdoor.
 
+DECISIONS (Phase B)
+* Model zoo: frozen published checkpoints (`zoo:<key>`, arena/models/zoo.py) join the matrix:
+  three RobustBench CIFAR-10 models and five TextAttack text models. The CPU-trained Fashion-MNIST
+  and CIFAR-10 ResNet-18 stay (they are the retrainable image targets H2-H4 need). The under-trained
+  CIFAR ViT runs in full mode only. The old `distilbert` specs are replaced by the same checkpoints
+  under their zoo names.
+* Text attacks: TextAttack recipes (ta_textfooler, ta_bae, ta_deepwordbug) when installed, with the
+  lexicon variants kept alongside as a labelled lower bound. A real recipe costs ~10-30 s per text on
+  a CPU, so fast mode attacks 20 texts at epsilon 0.1 with 500 queries per text; full mode attacks
+  n_attack texts at 0.1 and 0.2 with 2,000 queries per text. H1's TextFooler is the TextAttack recipe
+  when available (the implementation is named in the H1 evidence).
+
 KNOWN LIMITATIONS (printed with the results): text attacks are lexicon-based TextFooler/
 DeepWordBug variants with TF-IDF similarity unless TextAttack is installed (see the `text_attack_impl`
 column), so text severities are lower bounds; CPU schedules under-train image models relative to
@@ -86,14 +98,27 @@ from arena.search import benchmark_bandit
 UNIT_VERSION = "v2.0"
 IMG_EPS = 8 / 255
 POISON_RATES = {"backdoor": [0.001, 0.005, 0.01, 0.05], "label_flip": [0.01, 0.05, 0.10]}
-# Published clean-accuracy references for the same model family (gap reported, not hidden).
-PUBLISHED = {
-    ("adult", "logreg"): 0.85, ("adult", "xgboost"): 0.87, ("adult", "mlp"): 0.85,
-    ("fashion_mnist", "resnet18"): 0.93,  # bank/fraud are macro-F1: no comparable published figure
-    ("cifar10", "resnet18"): 0.93, ("cifar10", "small_vit"): 0.80,
-    ("imdb", "tfidf_logreg"): 0.89, ("imdb", "distilbert"): 0.89, ("ag_news", "tfidf_logreg"): 0.92,
-    ("ag_news", "distilbert"): 0.94, ("sst2", "tfidf_logreg"): 0.80,
+# Published clean-accuracy references (gap reported, not hidden). (value, source). Sources marked VERIFY
+# are literature values recalled, not read from a file in this session; check before camera-ready.
+# Bank/fraud use macro-F1 with our own rebalancing: no comparable published figure, so none is given.
+PUBLISHED_REF: dict[tuple[str, str], tuple[float, str]] = {
+    ("adult", "logreg"): (0.85, "VERIFY: typical Adult LR accuracy (e.g. Kohavi 1996 reports 84-86% for standard learners)"),
+    ("adult", "xgboost"): (0.87, "VERIFY: Gorishniy et al. 2021 (Revisiting DL for tabular data), XGBoost on Adult"),
+    ("adult", "mlp"): (0.85, "VERIFY: Gorishniy et al. 2021, MLP on Adult"),
+    ("fashion_mnist", "resnet18"): (0.93, "VERIFY: Xiao et al. 2017 benchmark, deep CNN baselines ~0.93"),
+    ("cifar10", "resnet18"): (0.93, "VERIFY: standard full-schedule ResNet-18 on CIFAR-10 (>=0.93)"),
+    ("cifar10", "small_vit"): (0.80, "VERIFY: small ViT trained from scratch on CIFAR-10 (~0.80)"),
+    ("imdb", "tfidf_logreg"): (0.89, "VERIFY: Maas et al. 2011 bag-of-words baselines ~0.88-0.89"),
+    ("ag_news", "tfidf_logreg"): (0.92, "VERIFY: Zhang et al. 2015, BoW TF-IDF + multinomial LR 0.9236"),
+    ("sst2", "tfidf_logreg"): (0.80, "VERIFY: bag-of-words baselines on SST-2 ~0.80"),
 }
+try:
+    from arena.models.zoo import ZOO as _ZOO
+
+    PUBLISHED_REF.update({(z["dataset"], f"zoo:{k}"): (z["published_clean"], z["source"]) for k, z in _ZOO.items()})
+except Exception:  # noqa: BLE001 - zoo metadata is static; import failure only drops references
+    pass
+PUBLISHED = {k: v[0] for k, v in PUBLISHED_REF.items()}
 
 
 def matrix(mode: str) -> list[dict[str, Any]]:
@@ -114,22 +139,36 @@ def matrix(mode: str) -> list[dict[str, Any]]:
          "n_tr": 10000 if f else None, "epochs": 4 if f else 15},
         {"modality": "image", "dataset": "cifar10", "model": "resnet18", **img,
          "n_tr": 10000 if f else None, "epochs": 8 if f else 30},
-        {"modality": "image", "dataset": "cifar10", "model": "small_vit", **img,
-         "n_tr": 10000 if f else None, "epochs": 8 if f else 30},
+        *([] if f else [{"modality": "image", "dataset": "cifar10", "model": "small_vit", **img,
+                         "n_tr": None, "epochs": 30}]),
+        *[{"modality": "image", "dataset": "cifar10", "model": f"zoo:{k}", **img, "n_tr": 10}
+          for k in ("rb_standard", "rb_wong2020fast", "rb_sehwag2021_r18")],
         {"modality": "text", "dataset": "imdb", "model": "tfidf_logreg", **txt},
         {"modality": "text", "dataset": "ag_news", "model": "tfidf_logreg", **txt},
-        {"modality": "text", "dataset": "imdb", "model": "distilbert", **hf},
-        {"modality": "text", "dataset": "ag_news", "model": "distilbert", **hf},
+        *[{"modality": "text", "dataset": d, "model": f"zoo:{k}", **hf}
+          for k, d in (("ta_bert_imdb", "imdb"), ("ta_distilbert_imdb", "imdb"), ("ta_bert_sst2", "sst2"),
+                       ("ta_bert_ag_news", "ag_news"), ("ta_distilbert_ag_news", "ag_news"))],
     ]
+
+
+def textattack_available() -> bool:
+    try:
+        import textattack  # noqa: F401
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def attacks_for(modality: str) -> list[str]:
     if modality == "text":
-        return ["textfooler", "deepwordbug", "corruption_suite", "distribution_shift", "label_flip", "backdoor"]
+        ta = ["ta_textfooler", "ta_bae", "ta_deepwordbug"] if textattack_available() else []
+        return ta + ["textfooler", "deepwordbug", "corruption_suite", "distribution_shift", "label_flip", "backdoor"]
     return ["fgsm", "pgd", "square", "hopskipjump", "corruption_suite", "distribution_shift", "label_flip", "backdoor"]
 
 
-def epsilons_for(attack: str, modality: str) -> list[float]:
+def epsilons_for(attack: str, modality: str, mode: str = "fast") -> list[float]:
+    if attack.startswith("ta_"):
+        return [0.1] if mode == "fast" else [0.1, 0.2]
     fam = get_attack(attack).family
     if fam == "poisoning":
         return POISON_RATES[attack]
@@ -140,9 +179,9 @@ def epsilons_for(attack: str, modality: str) -> list[float]:
     return {"image": [IMG_EPS, 2 * IMG_EPS], "tabular": [0.1, 0.3], "text": [0.1, 0.2]}[modality]
 
 
-def expected_findings(attack: str, modality: str, applicable: bool) -> int:
+def expected_findings(attack: str, modality: str, applicable: bool, mode: str = "fast") -> int:
     """Rows one attack unit must produce: one per epsilon, or one not-applicable row."""
-    return len(epsilons_for(attack, modality)) if applicable else 1
+    return len(epsilons_for(attack, modality, mode)) if applicable else 1
 
 
 def blocks_for(spec: dict[str, Any], seed: int) -> list[str]:
@@ -275,13 +314,17 @@ def _blk_train(c: _Ctx) -> dict[str, Any]:
 def _blk_attack(c: _Ctx, name: str) -> dict[str, Any]:
     mod, t = c.spec["modality"], c.target
     frozen = bool(t.metadata.get("frozen"))
+    n, per_q = (min(c.n_attack, 50) if frozen else c.n_attack), (30 if frozen else 100)
+    if name.startswith("ta_"):
+        n, per_q = (20, 500) if c.mode == "fast" else (c.n_attack, 2000)
     findings = evaluate_attack_portfolio(
-        t, c.ds, attacks=[name], epsilons=epsilons_for(name, mod), max_queries=(30 if frozen else 100) * c.n_attack,
-        seed=c.seed, device=c.device, model_config=c.mcfg, n_samples=(min(c.n_attack, 50) if frozen else c.n_attack))
+        t, c.ds, attacks=[name], epsilons=epsilons_for(name, mod, c.mode), max_queries=per_q * n,
+        seed=c.seed, device=c.device, model_config=c.mcfg, n_samples=n)
     for f in findings:
         f.update(modality=mod, dataset=c.spec["dataset"], model=c.spec["model"], seed=c.seed)
     col = []
-    h1_attack, h1_eps = ("textfooler", 0.1) if mod == "text" else ("square", IMG_EPS if mod == "image" else 0.1)
+    h1_attack, h1_eps = (("ta_textfooler" if textattack_available() else "textfooler", 0.1) if mod == "text"
+                         else ("square", IMG_EPS if mod == "image" else 0.1))
     if name == h1_attack:
         h1 = next((f for f in findings if f["status"] == "ok" and abs((f["epsilon"] or 0) - h1_eps) < 1e-9), None)
         if h1 and _sev_values(h1["per_sample_success"], h1_attack) is not None:
@@ -507,7 +550,8 @@ def _hypotheses(col: _Collector, sanity: list[dict[str, Any]]) -> list[dict[str,
 
     add("H1", "Text models have the highest evasion severity at equal visibility.",
         ["h1|text", "h1|image", "h1|tabular"], lambda m: m["h1|text"] - max(m["h1|image"], m["h1|tabular"]), 0.0, ">",
-        "S_text - max(S_image, S_tabular), black-box evasion at standard budgets")
+        "S_text - max(S_image, S_tabular), black-box evasion at standard budgets; text = "
+        + ("TextAttack TextFooler" if textattack_available() else "lexicon TextFooler (lower bound)"))
     add("H2", "Adversarial training costs more clean accuracy on images than on tabular MLPs.",
         ["h2|image", "h2|tabular"], lambda m: m["h2|image"] - m["h2|tabular"], 0.0, ">",
         "clean-accuracy drop (image) - drop (tabular MLP), paired per sample")
@@ -565,6 +609,8 @@ def export(out: Path, mode: str, seeds: list[int], units: list[dict[str, Any]],
             balanced_accuracy=("balanced_accuracy", "mean"), majority_baseline=("majority_primary", "mean"),
             n_seeds=("seed", "nunique")).reset_index()
         summary["published"] = [PUBLISHED.get((d, m)) for d, m in zip(summary.dataset, summary.model)]
+        summary["published_source"] = [PUBLISHED_REF.get((d, m), (None, "none comparable"))[1]
+                                       for d, m in zip(summary.dataset, summary.model)]
         summary["gap_to_published"] = summary["clean_mean"] - summary["published"]
         runs.drop(columns=timing_cols, errors="ignore").to_csv(out / "runs.csv", index=False)
     if findings:

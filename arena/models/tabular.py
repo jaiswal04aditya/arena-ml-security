@@ -193,6 +193,17 @@ def train_tabular_model(
             weight = torch.from_numpy(w).to(device)
         criterion = nn.CrossEntropyLoss(weight=weight)
 
+        # DECISIONS (Phase B4): early stopping on a stratified 10% validation split (patience 3 on
+        # validation loss, best weights restored) so `epochs` is an upper bound, not a schedule
+        # that over- or under-fits per dataset. Disabled with params.early_stopping=False.
+        val = None
+        if bool(config.params.get("early_stopping", True)) and len(y_train) >= 50:
+            from sklearn.model_selection import train_test_split
+
+            strat = y_train if np.bincount(y_train).min() >= 2 else None
+            tr_i, va_i = train_test_split(np.arange(len(y_train)), test_size=0.1, stratify=strat, random_state=seed)
+            val = (torch.from_numpy(X_train[va_i].astype(np.float32)).to(device), torch.from_numpy(y_train[va_i].astype(np.int64)).to(device))
+            X_train, y_train = X_train[tr_i], y_train[tr_i]
         ds = TensorDataset(
             torch.from_numpy(X_train.astype(np.float32)),
             torch.from_numpy(y_train.astype(np.int64)),
@@ -200,6 +211,7 @@ def train_tabular_model(
         loader = DataLoader(ds, batch_size=max(16, int(config.batch_size)), shuffle=True)
         model.train()
         epochs = max(1, int(config.epochs))
+        best = (np.inf, None, 0)  # (val loss, state, epochs without improvement)
         adv_eps = float(config.params.get("adv_eps", 0.0))
         cons = dataset.constraints
         lo = torch.as_tensor(np.broadcast_to(cons.clip_min if cons.clip_min is not None else -np.inf, scale.shape).astype(np.float32)).to(device)
@@ -216,6 +228,19 @@ def train_tabular_model(
                 loss = criterion(model(bx), by)
                 loss.backward()
                 opt.step()
+            if val is not None:
+                model.eval()
+                with torch.no_grad():
+                    vl = float(criterion(model(val[0]), val[1]))
+                model.train()
+                if vl < best[0] - 1e-4:
+                    best = (vl, {k: v.detach().clone() for k, v in model.state_dict().items()}, 0)
+                elif best[2] + 1 >= 3:
+                    break
+                else:
+                    best = (best[0], best[1], best[2] + 1)
+        if best[1] is not None:
+            model.load_state_dict(best[1])
         model.eval()
         return PyTorchTarget(
             model,

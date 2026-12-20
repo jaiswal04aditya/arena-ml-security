@@ -426,6 +426,7 @@ class TextFoolerAttack(Attack):
                 "similarity_pass_rate": sim_ok_rate,
                 "mean_edit_ratio": float(np.mean(ratios)) if ratios else 0.0,
                 "max_edit_ratio_limit": dataset.constraints.text_max_edit_ratio,
+                "text_attack_impl": "lexicon (lower bound)",
             },
         )
 
@@ -517,5 +518,6 @@ class DeepWordBugAttack(Attack):
                 "min_similarity_threshold": min_sim,
                 "mean_edit_ratio": float(np.mean(ratios)) if ratios else 0.0,
                 "max_edit_ratio_limit": dataset.constraints.text_max_edit_ratio,
+                "text_attack_impl": "lexicon (lower bound)",
             },
         )

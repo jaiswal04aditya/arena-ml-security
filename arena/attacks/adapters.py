@@ -20,6 +20,8 @@ def check_external_attack_libs() -> dict[str, bool]:
         ("art", "adversarial-robustness-toolbox"),
         ("foolbox", "foolbox"),
         ("textattack", "textattack"),
+        ("robustbench", "robustbench"),
+        ("autoattack", "autoattack"),
     ):
         try:
             __import__(mod_name)
@@ -87,13 +89,73 @@ class FoolboxAdapterAttack(Attack):
 
 
 class TextAttackAdapterAttack(Attack):
-    """Thin adapter for TextAttack recipes."""
+    """TextAttack recipes (Morris et al., 2020) behind ARENA's Attack interface (`arena[textattack]`).
 
-    name = "textattack_textfooler"
+    Recipes: TextFooler (Jin et al., 2020), BAE (Garg & Ramakrishnan, 2020), DeepWordBug
+    (Gao et al., 2018), each built by TextAttack itself, plus one extra pre-transformation constraint
+    `MaxModificationRate(epsilon)` so epsilon means "fraction of words changed" as in ARENA's text
+    threat model. Success is re-checked with ARENA's own `target.predict`, and the queries are the
+    target's own counter.
+
+    DECISIONS
+    * Universal Sentence Encoder: TextFooler and BAE use USE (TensorFlow Hub). TensorFlow forces
+      protobuf 7, which conflicts with the pinned stack, so when `tensorflow_hub` cannot be imported
+      every USE constraint is replaced by TextAttack's own SBERT encoder with the SAME threshold,
+      metric and window. This is recorded per finding (`details.text_attack_impl`), e.g.
+      "textattack:textfooler(use->sbert)". Similarity scales differ between encoders, so these
+      numbers are not identical to the published recipe.
+    * If TextAttack itself is missing the finding is "not_applicable" with reason "not run: ...".
+      The lexicon variants (`textfooler`, `deepwordbug`) stay available as the fallback and are
+      labelled "lexicon (lower bound)".
+    """
+
+    name = "ta_textfooler"
+    recipe = "textfooler"
     family = "evasion"
     access = "black-box"
     supported_modalities = (Modality.TEXT,)
     requires_gradients = False
+    k_score = 0.85
+    c_score = 0.75
+    v_score = 0.90
+    _cache: dict[tuple, Any] = {}
+
+    def _build(self, target: Target, eps: float, budget_per_example: int) -> tuple[Any, str]:
+        from textattack.attack_recipes import BAEGarg2019, DeepWordBugGao2018, TextFoolerJin2019
+        from textattack.constraints.pre_transformation import MaxModificationRate
+        from textattack.constraints.semantics.sentence_encoders import (
+            SBERT,
+            UniversalSentenceEncoder,
+        )
+        from textattack.models.wrappers import ModelWrapper
+
+        class _Wrap(ModelWrapper):
+            def __init__(self, t: Target) -> None:
+                self.model = t
+
+            def __call__(self, text_input_list):  # noqa: ANN001, ANN204
+                return self.model.predict_proba(list(text_input_list))
+
+        key = (self.recipe, id(target), round(eps, 6))
+        if key not in self._cache:
+            recipe = {"textfooler": TextFoolerJin2019, "bae": BAEGarg2019, "deepwordbug": DeepWordBugGao2018}[self.recipe]
+            attack = recipe.build(_Wrap(target))
+            impl = f"textattack:{self.recipe}"
+            try:
+                import tensorflow_hub  # noqa: F401
+            except Exception:  # noqa: BLE001 - see DECISIONS
+                for i, c in enumerate(attack.constraints):
+                    if isinstance(c, UniversalSentenceEncoder):
+                        attack.constraints[i] = SBERT(threshold=c.threshold, metric=c.metric,
+                                                      compare_against_original=c.compare_against_original,
+                                                      window_size=c.window_size,
+                                                      skip_text_shorter_than_window=c.skip_text_shorter_than_window)
+                        impl += "(use->sbert)"
+            attack.pre_transformation_constraints.append(MaxModificationRate(max_rate=float(eps), min_threshold=1))
+            self._cache[key] = (attack, impl)
+        attack, impl = self._cache[key]
+        attack.goal_function.query_budget = int(budget_per_example)
+        return attack, impl
 
     def run(
         self,
@@ -103,14 +165,76 @@ class TextAttackAdapterAttack(Attack):
         X_eval: Any | None = None,
         y_eval: Any | None = None,
     ) -> AttackResult:
+        import time
+
+        import numpy as np
+
+        from arena.attacks.evasion.blackbox import _text_similarity, _word_edit_ratio
+        from arena.core.runner import compute_metrics
+        from arena.data.base import select_attack_subset
+
+        ok, reason = self.check_applicable(target, dataset)
+        if not ok:
+            return self.not_applicable(target, budget, reason)
         try:
             import textattack  # noqa: F401
-        except ImportError:
-            return self.not_applicable(
-                target,
-                budget,
-                "TextAttack not installed; use native constraint-aware `textfooler`.",
-            )
-        from arena.attacks.evasion.blackbox import TextFoolerAttack
+        except Exception as exc:  # noqa: BLE001
+            return self.not_applicable(target, budget, f"not run: TextAttack unavailable ({type(exc).__name__}: {exc}); "
+                                                       "install `arena[textattack]` or use lexicon `textfooler`.")
+        t0 = time.perf_counter()
+        q_start = target.query_counter.total_queries
+        if X_eval is None or y_eval is None:
+            X_sub, y_sub, _ = select_attack_subset(target, dataset.X_test, dataset.y_test,
+                                                   max_samples=budget.n_samples, seed=budget.seed)
+        else:
+            X_sub, y_sub = list(X_eval), np.asarray(y_eval, dtype=int)
+        if len(X_sub) == 0:
+            return self.not_applicable(target, budget, "No initially correct samples to attack.")
+        import random
 
-        return TextFoolerAttack().run(target, dataset, budget, X_eval=X_eval, y_eval=y_eval)
+        import torch
+
+        random.seed(budget.seed)
+        np.random.seed(budget.seed % (2**32))
+        torch.manual_seed(budget.seed)
+        attack, impl = self._build(target, budget.epsilon, max(1, budget.max_queries // len(X_sub)))
+        adv = []
+        for text, y in zip(X_sub, y_sub):
+            res = attack.attack(str(text), int(y))
+            adv.append(res.perturbed_result.attacked_text.text)
+        clean_preds = target.predict(list(X_sub))
+        adv_preds = target.predict(adv)
+        ratios = [_word_edit_ratio(o, a) for o, a in zip(X_sub, adv)]
+        correct = clean_preds == y_sub
+        return AttackResult(
+            attack_name=self.name, family=self.family, access=self.access, modality=target.modality.value,
+            status="ok", epsilon=budget.epsilon, owasp_id=self.owasp_id,
+            clean_metric=compute_metrics(y_sub, clean_preds, dataset.primary_metric)["primary"],
+            robust_metric=compute_metrics(y_sub, adv_preds, dataset.primary_metric)["primary"],
+            attack_success_rate=float(np.mean(adv_preds[correct] != y_sub[correct])) if correct.any() else 0.0,
+            per_sample_success=(adv_preds[correct] != y_sub[correct]).astype(np.int8),
+            queries_used=max(0, target.query_counter.total_queries - q_start),
+            elapsed_seconds=round(time.perf_counter() - t0, 4),
+            # MaxModificationRate allows max(ceil(epsilon * n_words), 1) changed words per text.
+            constraint_valid=bool(all(r <= max(np.ceil(budget.epsilon * n - 1e-9), 1) / n + 1e-6
+                                      for r, n in zip(ratios, (max(1, len(str(o).split())) for o in X_sub)))),
+            X_adv=adv, y_eval=y_sub,
+            details={"text_attack_impl": impl, "mean_edit_ratio": float(np.mean(ratios)),
+                     "mean_similarity_tfidf": float(np.mean(_text_similarity(list(X_sub), adv))),
+                     "query_budget_per_example": attack.goal_function.query_budget},
+        )
+
+
+class TextAttackBAE(TextAttackAdapterAttack):
+    """BAE-R (Garg & Ramakrishnan, 2020): BERT masked-LM word replacement."""
+
+    name = "ta_bae"
+    recipe = "bae"
+
+
+class TextAttackDeepWordBug(TextAttackAdapterAttack):
+    """DeepWordBug (Gao et al., 2018): character-level edits ranked by a black-box score."""
+
+    name = "ta_deepwordbug"
+    recipe = "deepwordbug"
+    v_score = 0.75  # typos are more visible than synonym swaps

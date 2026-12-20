@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from arena.attacks.adapters import (
+    TextAttackAdapterAttack,
+    TextAttackBAE,
+    TextAttackDeepWordBug,
+    check_external_attack_libs,
+)
 from arena.attacks.base import (
     NON_ADV_ROBUSTNESS,
     OWASP_ML01_EVASION,
@@ -39,6 +45,9 @@ ATTACK_REGISTRY: dict[str, type[Attack]] = {
     "distribution_shift": DistributionShiftAttack,
     "label_flip": LabelFlipPoisonAttack,
     "backdoor": BackdoorPoisonAttack,
+    "ta_textfooler": TextAttackAdapterAttack,
+    "ta_bae": TextAttackBAE,
+    "ta_deepwordbug": TextAttackDeepWordBug,
 }
 
 
@@ -60,6 +69,10 @@ def default_attacks_for_modality(modality: str) -> list[str]:
 
 __all__ = [
     "ATTACK_REGISTRY",
+    "TextAttackAdapterAttack",
+    "TextAttackBAE",
+    "TextAttackDeepWordBug",
+    "check_external_attack_libs",
     "Attack",
     "AttackBudget",
     "AttackResult",
