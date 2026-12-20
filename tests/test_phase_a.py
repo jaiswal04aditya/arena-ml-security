@@ -25,7 +25,7 @@ def adult_mlp():
 
 
 def _run(name, ds, t, X, y, e):
-    return get_attack(name).run(t, ds, AttackBudget(epsilon=e, steps=20, max_queries=10**7, seed=0, n_samples=len(y)),
+    return get_attack(name).run(t, ds, AttackBudget(epsilon=e, steps=20, max_queries=200 * len(y), seed=0, n_samples=len(y)),
                                 X_eval=X, y_eval=y)
 
 

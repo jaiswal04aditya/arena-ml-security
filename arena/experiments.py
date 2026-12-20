@@ -61,6 +61,13 @@ DECISIONS (Phase B)
   n_attack texts at 0.1 and 0.2 with 2,000 queries per text. H1's TextFooler is the TextAttack recipe
   when available (the implementation is named in the H1 evidence).
 
+DECISIONS (Phase D)
+* `maxbandit` block (model seed 0, replay seeds 0-4): offline replay benchmark of every strategy in
+  arena/search/bandit.py on the test-time arm set (+ shift arm where a real shift set exists).
+  Pool 200 (100 for frozen image checkpoints; 40 texts in fast mode), 50 queries per sample, batch 32
+  (8 for text, whose fast pool has 40 texts), budget = 5 round-robin sweeps (10 in full mode).
+  GTSRB (CPU-trained ResNet-18) joins the matrix so image has 3 datasets.
+
 KNOWN LIMITATIONS (printed with the results): text attacks are lexicon-based TextFooler/
 DeepWordBug variants with TF-IDF similarity unless TextAttack is installed (see the `text_attack_impl`
 column), so text severities are lower bounds; CPU schedules under-train image models relative to
@@ -100,7 +107,7 @@ UNIT_VERSION = "v2.0"
 IMG_EPS = 8 / 255
 POISON_RATES = {"backdoor": [0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05], "label_flip": [0.01, 0.05, 0.10]}
 # Code versions of blocks whose logic changed after units were first written (part of the unit key).
-BLOCK_VERSION = {"bandit": "v1"}
+BLOCK_VERSION = {"bandit": "v2", "maxbandit": "v1"}
 # Published clean-accuracy references (gap reported, not hidden). (value, source). Sources marked VERIFY
 # are literature values recalled, not read from a file in this session; check before camera-ready.
 # Bank/fraud use macro-F1 with our own rebalancing: no comparable published figure, so none is given.
@@ -142,6 +149,8 @@ def matrix(mode: str) -> list[dict[str, Any]]:
          "n_tr": 10000 if f else None, "epochs": 4 if f else 15},
         {"modality": "image", "dataset": "cifar10", "model": "resnet18", **img,
          "n_tr": 10000 if f else None, "epochs": 8 if f else 30},
+        {"modality": "image", "dataset": "gtsrb", "model": "resnet18", **img,
+         "n_tr": 10000 if f else None, "epochs": 4 if f else 15},
         *([] if f else [{"modality": "image", "dataset": "cifar10", "model": "small_vit", **img,
                          "n_tr": None, "epochs": 30}]),
         *[{"modality": "image", "dataset": "cifar10", "model": f"zoo:{k}", **img, "n_tr": 10}
@@ -198,6 +207,8 @@ def blocks_for(spec: dict[str, Any], seed: int) -> list[str]:
         b.append("h5")
     if mod in ("tabular", "image") and seed == 0:
         b.append("bandit")
+    if seed == 0:
+        b.append("maxbandit")
     return b
 
 
@@ -405,12 +416,46 @@ def _blk_bandit(c: _Ctx) -> dict[str, Any]:
     return {"collect": [_collect("h6", rows, [r["seed"] for r in bm["runs"]])], "extra": {"bandit": bm}}
 
 
+def maxbandit_arms(modality: str, frozen: bool, has_shift: bool) -> list:
+    """Phase D arm set: test-time attacks x epsilons (+ the real shift set). See search/bandit.py."""
+    from arena.search.bandit import BanditArm, default_arms_for_modality
+
+    if modality == "text":
+        arms = [BanditArm(a, e) for a, eps in (("ta_textfooler", [0.1]), ("ta_deepwordbug", [0.1, 0.2]),
+                                               ("textfooler", [0.1, 0.2]), ("deepwordbug", [0.1, 0.2]),
+                                               ("corruption_suite", [0.15, 0.3])) for e in eps]
+        if not textattack_available():
+            arms = [a for a in arms if not a.attack_name.startswith("ta_")]
+    else:
+        arms = default_arms_for_modality(modality)
+        if frozen:  # zoo checkpoints have no real training set to fit a transfer surrogate on
+            arms = [a for a in arms if a.attack_name != "transfer"]
+    if has_shift:
+        arms.append(BanditArm("distribution_shift", 0.0))
+    return arms
+
+
+def _blk_maxbandit(c: _Ctx) -> dict[str, Any]:
+    """Phase D: replay benchmark of all strategies x 5 seeds on one target (model seed 0)."""
+    from arena.search.bandit import build_replay_table, replay_benchmark
+
+    mod, frozen = c.spec["modality"], bool(c.target.metadata.get("frozen"))
+    n_pool = {"text": 40 if c.mode == "fast" else 200, "image": 100 if frozen else 200}.get(mod, 200)
+    arms = maxbandit_arms(mod, frozen, c.ds.X_shift is not None)
+    table = build_replay_table(c.target, c.ds, arms, n_pool=n_pool, queries_per_sample=50, seed=c.seed)
+    bm = replay_benchmark(table, seeds=[0, 1, 2, 3, 4], batch_size=32 if mod != "text" else 8,
+                          pulls_per_arm=5 if c.mode == "fast" else 10)
+    for a in table["arms"]:  # 0/1 outcomes stored compactly; Phase E replays scans from them
+        a["success"] = [int(v) for v in a["success"]]
+    return {"extra": {"maxbandit": bm, "replay_table": table}}
+
+
 def _run_block(c: _Ctx, block: str) -> dict[str, Any]:
     if block == "train":
         return _blk_train(c)
     if block.startswith("atk:"):
         return _blk_attack(c, block[4:])
-    return {"h2h4": _blk_h2h4, "h3": _blk_h3, "h5": _blk_h5, "bandit": _blk_bandit}[block](c)
+    return {"h2h4": _blk_h2h4, "h3": _blk_h3, "h5": _blk_h5, "bandit": _blk_bandit, "maxbandit": _blk_maxbandit}[block](c)
 
 
 def _parse_only(only: list[str] | None) -> dict[str, set[str]]:
@@ -634,6 +679,7 @@ def export(out: Path, mode: str, seeds: list[int], units: list[dict[str, Any]],
             out / "findings.csv", index=False)
     if findings:
         _family_outputs(out, fdf)
+    _maxbandit_outputs(out, units)
     summary.to_csv(out / "results_summary.csv", index=False)
     (out / "results_summary.tex").write_text(summary.to_latex(index=False, float_format="%.3f", na_rep="--"), encoding="utf-8")
     pd.DataFrame(sanity).to_csv(out / "defence_sanity.csv", index=False)
@@ -690,6 +736,64 @@ def _family_outputs(out: Path, fdf: pd.DataFrame) -> None:
         write_table(summ, tdir / "sensitivity_summary", "%.3f")
     if len(wide):
         plot_family_heatmap(wide, fig / "severity_heatmap")
+
+
+def maxbandit_runs(units: list[dict[str, Any]]) -> pd.DataFrame:
+    """One row per (target, strategy, replay seed) from the maxbandit units."""
+    rows = []
+    for u in units:
+        if u["block"] != "maxbandit":
+            continue
+        bm = u["extra"]["maxbandit"]
+        for r in bm["runs"]:
+            rows.append({"modality": u["spec"]["modality"], "dataset": u["spec"]["dataset"], "model": u["spec"]["model"],
+                         "strategy": r["strategy"], "seed": r["seed"], "q_to_target": r["q_to_target"],
+                         "q_frac": r["q_to_target"] / bm["query_budget"], "censored": r["censored"], "auc": r["auc"],
+                         "recommended": r["recommended"], "worst_arm": bm["worst_arm"], "n_arms": bm["n_arms"],
+                         "budget": bm["query_budget"]})
+    return pd.DataFrame(rows)
+
+
+def strategy_summary(runs: pd.DataFrame) -> pd.DataFrame:
+    """Per modality x strategy: median queries-to-95%, pooled reduction and win rate vs baselines, AUC."""
+    if runs.empty:
+        return runs
+    key = ["modality", "dataset", "model", "seed"]
+    out = []
+    for (mod, strat), g in runs.groupby(["modality", "strategy"]):
+        row = {"modality": mod, "strategy": strat, "n_runs": len(g), "median_q_frac": g.q_frac.median(),
+               "censored_frac": g.censored.mean(), "mean_auc": g.auc.mean()}
+        for base in ("round_robin_max", "ucb1_mean"):
+            b = runs[(runs.modality == mod) & (runs.strategy == base)].set_index(key).q_to_target
+            m = g.set_index(key).q_to_target.reindex(b.index)
+            row[f"pooled_reduction_vs_{base}"] = 1 - m.sum() / b.sum() if b.sum() else np.nan
+            row[f"win_rate_vs_{base}"] = float(((m < b) + 0.5 * (m == b)).mean())
+        out.append(row)
+    return pd.DataFrame(out)
+
+
+def _maxbandit_outputs(out: Path, units: list[dict[str, Any]]) -> None:
+    """Phase D tables and anytime-curve figures (fraction of worst case found vs normalised queries)."""
+    runs = maxbandit_runs(units)
+    if runs.empty:
+        return
+    write_table(runs, out / "tables" / "bandit_runs", "%.4f")
+    write_table(strategy_summary(runs), out / "tables" / "bandit_strategies", "%.3f")
+    from arena.report.plots import plot_anytime_curves
+
+    curves = []
+    grid = np.linspace(0, 1, 101)
+    for u in units:
+        if u["block"] != "maxbandit":
+            continue
+        bm = u["extra"]["maxbandit"]
+        for r in bm["runs"]:
+            q = np.asarray(r["queries"], float) / bm["query_budget"]
+            f = np.asarray(r["fraction_found"], float)
+            idx = np.searchsorted(q, grid, side="right") - 1
+            curves.append({"modality": u["spec"]["modality"], "strategy": r["strategy"],
+                           "curve": np.where(idx >= 0, f[np.clip(idx, 0, None)] if len(f) else 0.0, 0.0)})
+    plot_anytime_curves(curves, grid, out / "figures" / "anytime")
 
 
 def _results_md(out: Path, payload: dict[str, Any], summary: pd.DataFrame) -> None:

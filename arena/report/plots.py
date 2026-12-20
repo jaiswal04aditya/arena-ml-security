@@ -165,3 +165,25 @@ def plot_family_heatmap(wide: Any, out_stem: str | Path) -> list[Path]:
     if im is not None:
         fig.colorbar(im, ax=axes[:, 0].tolist(), shrink=0.8, label="worst ML-Severity (0-10)")
     return save_figure(fig, out_stem)
+
+
+def plot_anytime_curves(curves: list[dict[str, Any]], grid: Any, out_stem: str | Path) -> list[Path]:
+    """Mean fraction of the worst case found vs fraction of the query budget, per strategy and modality."""
+    paper_style()
+    mods = [m for m in ("image", "tabular", "text") if any(c["modality"] == m for c in curves)]
+    fig, axes = plt.subplots(1, len(mods), figsize=(2.4 * len(mods), 2.2), squeeze=False, sharey=True)
+    names = sorted({c["strategy"] for c in curves})
+    styles = ["-", "--", "-.", ":", (0, (5, 1)), (0, (3, 1, 1, 1)), (0, (1, 1))]
+    for ax, m in zip(axes[0], mods):
+        for k, name in enumerate(names):
+            cs = [c["curve"] for c in curves if c["modality"] == m and c["strategy"] == name]
+            if cs:
+                ax.plot(grid, np.mean(cs, axis=0), linestyle=styles[k % len(styles)], label=name.replace("_", " "),
+                        color=OKABE_ITO[k % len(OKABE_ITO)], linewidth=1.1)
+        ax.axhline(0.95, color="grey", linewidth=0.6, linestyle=":")
+        ax.set_title(m, loc="left")
+        ax.set_xlabel("fraction of query budget")
+        ax.set_ylim(0, 1.02)
+    axes[0][0].set_ylabel("worst case found (fraction)")
+    axes[0][-1].legend(loc="lower right", frameon=False)
+    return save_figure(fig, out_stem)
