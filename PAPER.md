@@ -53,6 +53,46 @@ within each run.
 | H5b | …but fall to constraint-aware attacks | XGB impact, constraint-aware Square at 0.3σ | > 0.5 |
 | H6 | UCB needs ≥40% fewer queries than the fixed suite | 1 − mean(q_UCB) / mean(q_RR); a run that never reaches the target is charged the full budget | > 0.4 |
 
+### Pre-registered additions: H7 and H8 (registered 2026-12-20, before the runs that test them)
+
+The git commit that adds this section is the pre-registration record. Neither the full-mode run
+nor the fast-mode maxbandit/fidelity units had been run when it was committed.
+**Disclosure:** during development, single smoke runs of the Phase D replay benchmark were seen on
+adult/MLP and adult/LR (model seed 0, 5 replay seeds). The H7 strategies and decision rule below
+were fixed beforehand; nothing was chosen from those runs.
+
+**H7: A max-bandit strategy finds the worst case with fewer queries than UCB1 on the mean.**
+- Data: the Phase D `maxbandit` replay runs on every target in the matrix (model seed 0, replay
+  seeds 0–4). The full-mode run is confirmatory; the fast-mode run is exploratory.
+- Unit: one (target, replay seed) pair. q = queries until the recommended arm's true severity
+  reaches and holds ≥ 95% of the exhaustive worst case; never reaching it is charged the full budget.
+- For each max strategy S ∈ {threshold_ascent, ucb_max, successive_halving_max}: pooled reduction
+  R_S = 1 − Σq_S / Σq_ucb1_mean, and a one-sided paired Wilcoxon signed-rank test (alternative:
+  q_S < q_ucb1_mean; zero differences dropped). Holm correction over the three p-values.
+- **ACCEPT** if at least one S has R_S > 0 and a Holm-adjusted p < 0.05. **REJECT** if every S has
+  R_S ≤ 0. Otherwise **INCONCLUSIVE**. The reported effect is R_S for the strategy with the smallest
+  adjusted p, with a bootstrap 95% CI over targets. H7's p-value in the global Holm correction
+  (H1–H8) is that smallest adjusted p.
+
+**H8: A cheap scan at 10% of the reference budget ranks models like the reference evaluation.**
+- Model zoo: every Phase E fidelity model (≥ 20 across modalities: Phase B checkpoints, CPU-trained
+  models across seeds, and defended variants).
+- Reference test-time severity per model: images = AutoAttack (standard, L∞ 8/255) + corruption +
+  real shift; tabular = an exhaustive constraint-aware sweep (all evasion attacks × ε grid at a high
+  query budget) + corruption + shift; text = TextAttack recipes at full budget on the fixed sample
+  set + corruption + shift. Severity = the worst over these, with S = 10(0.7 I + 0.3 E).
+- Scan: the cheap arm set (the same ε caps as the reference), replayed with a budget of 10% of that
+  model's reference queries, using the Phase D strategy with the highest mean anytime AUC in the
+  fast-mode run (rule fixed now, applied automatically). Scan severity = the mean observed severity of
+  the recommended arm, averaged over replay seeds 0–4.
+- Statistic: Kendall τ-b between scan and reference severities across all models (modalities
+  pooled), test-time scope. 95% CI: percentile bootstrap over models (2,000 resamples).
+- **ACCEPT** if the CI lower bound > 0.7; **REJECT** if the CI upper bound < 0.7; else
+  **INCONCLUSIVE**. The p-value for the global Holm correction is the bootstrap proportion of τ ≤ 0.7.
+- Secondary, reported but not tested: other budgets (1/5/25%), round_robin, per family and per
+  modality, top-1 agreement, recall of the reference's worst finding, CI-gate false-pass and
+  false-fail rates at the `high` band.
+
 ## Threats to validity (write these into the paper)
 
 - **Internal.**
