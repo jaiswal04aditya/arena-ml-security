@@ -68,6 +68,13 @@ DECISIONS (Phase D)
   (8 for text, whose fast pool has 40 texts), budget = 5 round-robin sweeps (10 in full mode).
   GTSRB (CPU-trained ResNet-18) joins the matrix so image has 3 datasets.
 
+DECISIONS (laptop fast run, exploratory)
+* On the 4-core CPU laptop the fast run uses 5 seeds for tabular models; 3 seeds for the retrainable
+  Fashion-MNIST ResNet-18 (H2-H4 need >= 3) and the TF-IDF text models; seed 0 only for frozen zoo
+  checkpoints and the CIFAR-10/GTSRB ResNet-18s; and no adaptive seed extension
+  (`--no-adaptive-seeds`). The full protocol (5 seeds everywhere, adaptive extension) is the GPU
+  notebook and is the confirmatory run.
+
 KNOWN LIMITATIONS (printed with the results): text attacks are lexicon-based TextFooler/
 DeepWordBug variants with TF-IDF similarity unless TextAttack is installed (see the `text_attack_impl`
 column), so text severities are lower bounds; CPU schedules under-train image models relative to

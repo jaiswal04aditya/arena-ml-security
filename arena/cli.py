@@ -372,6 +372,8 @@ def cmd_reproduce(
     only: list[str] = typer.Option([], "--only", help="Filter: modality=image, dataset=adult, model=mlp, or a bare dataset name (repeatable; same key OR-ed, different keys AND-ed)."),
     resume: bool = typer.Option(False, "--resume", help="Skip units already finished in --out (an interrupt loses at most one unit)."),
     export_only: bool = typer.Option(False, "--export-only", help="Only rebuild tables/figures/hypotheses from all units in --out."),
+    adaptive_seeds: bool = typer.Option(True, "--adaptive-seeds/--no-adaptive-seeds",
+                                        help="F2: add seeds for INCONCLUSIVE H2-H5 (off for the laptop fast run)."),
 ) -> None:
     """Reproduce the paper: real-data baselines, threat matrix, H1-H6 with hierarchical-bootstrap CIs.
 
@@ -389,7 +391,7 @@ def cmd_reproduce(
         return
 
     run_paper(mode="fast" if fast else "full", out_dir=out_dir, seeds=list(seeds), only=list(only) or None,
-              resume=resume, device=detect_device("auto"))
+              resume=resume, device=detect_device("auto"), adaptive_seeds=adaptive_seeds)
 
 
 @app.command("ablate")
