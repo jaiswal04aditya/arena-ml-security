@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from arena.attacks.adapters import (
+    AutoAttackAdapter,
     TextAttackAdapterAttack,
     TextAttackBAE,
     TextAttackDeepWordBug,
@@ -45,6 +46,7 @@ ATTACK_REGISTRY: dict[str, type[Attack]] = {
     "distribution_shift": DistributionShiftAttack,
     "label_flip": LabelFlipPoisonAttack,
     "backdoor": BackdoorPoisonAttack,
+    "autoattack": AutoAttackAdapter,
     "ta_textfooler": TextAttackAdapterAttack,
     "ta_bae": TextAttackBAE,
     "ta_deepwordbug": TextAttackDeepWordBug,
@@ -69,6 +71,7 @@ def default_attacks_for_modality(modality: str) -> list[str]:
 
 __all__ = [
     "ATTACK_REGISTRY",
+    "AutoAttackAdapter",
     "TextAttackAdapterAttack",
     "TextAttackBAE",
     "TextAttackDeepWordBug",

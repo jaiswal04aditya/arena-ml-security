@@ -1,0 +1,7 @@
+# Phase H2-ablation: self-play with 1, 2 and 3 adaptive rounds.
+name: selfplay_rounds
+rounds: [1, 2, 3]
+seeds: [0, 1, 2]
+targets:
+  - {modality: image, dataset: fashion_mnist, model: resnet18}
+  - {modality: tabular, dataset: adult, model: mlp}

@@ -187,3 +187,32 @@ def plot_anytime_curves(curves: list[dict[str, Any]], grid: Any, out_stem: str |
     axes[0][0].set_ylabel("worst case found (fraction)")
     axes[0][-1].legend(loc="lower right", frameon=False)
     return save_figure(fig, out_stem)
+
+
+def plot_fidelity(summary: Any, out_stem: str | Path) -> list[Path]:
+    """Kendall tau between scan and reference vs scan budget (log x), 95% bootstrap CI over models."""
+    paper_style()
+    fig, ax = plt.subplots(figsize=(3.4, 2.4))
+    k = 0
+    for (scope, strat), g in summary.groupby(["scope", "strategy"]):
+        if scope != "all" and strat != summary.strategy.iloc[0]:
+            continue
+        g = g[np.isfinite(g.kendall_tau)].sort_values("budget_frac")
+        if g.empty:  # tau undefined (fewer than 3 models or constant severities): nothing to draw
+            continue
+        x = g.budget_frac.to_numpy() * (1 + 0.04 * k)
+        y = g.kendall_tau.to_numpy()
+        err = np.vstack([y - g.tau_ci_low.to_numpy(), g.tau_ci_high.to_numpy() - y])
+        ax.errorbar(x, y, yerr=np.clip(err, 0, None), marker="os^dv<>"[k % 7], capsize=2, linewidth=1,
+                    color=OKABE_ITO[k % len(OKABE_ITO)], label=f"{scope}, {strat.replace('_', ' ')}")
+        k += 1
+    ax.axhline(0.7, color="grey", linestyle=":", linewidth=0.8)
+    ax.set_xscale("log")
+    ax.set_xlim(0.007, 0.35)
+    if k == 0:
+        ax.text(0.03, 0.5, "tau undefined (too few models)", fontsize=7)
+    ax.set_xlabel("scan budget (fraction of reference queries)")
+    ax.set_ylabel("Kendall tau vs reference")
+    ax.set_ylim(-0.2, 1.05)
+    ax.legend(frameon=False, fontsize=6, loc="lower right")
+    return save_figure(fig, out_stem)

@@ -1,0 +1,6 @@
+# Phase H4-ablation: pull batch size for the best max-bandit strategy.
+name: batch_size
+source_run: outputs/paper_v2/fast
+strategy: auto
+batch_sizes: [8, 32, 128]
+seeds: [0, 1, 2, 3, 4]

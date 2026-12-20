@@ -106,8 +106,15 @@ from arena.search import benchmark_bandit
 UNIT_VERSION = "v2.0"
 IMG_EPS = 8 / 255
 POISON_RATES = {"backdoor": [0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05], "label_flip": [0.01, 0.05, 0.10]}
+# Images keep C2's four rates: each rate retrains a CNN, and the extra low rates exist for tabular/text
+# models, which reach 50% ASR at 0.1%.
+IMAGE_BACKDOOR_RATES = [0.001, 0.005, 0.01, 0.05]
 # Code versions of blocks whose logic changed after units were first written (part of the unit key).
-BLOCK_VERSION = {"bandit": "v2", "maxbandit": "v1"}
+BLOCK_VERSION = {"bandit": "v2", "maxbandit": "v1", "fidelity": "v1"}
+# Phase E defended variants (model zoo for scan fidelity): (dataset, model) -> defences.
+FIDELITY_DEFENCES = {("fashion_mnist", "resnet18"): ["adversarial_training", "input_preprocessing", "randomized_smoothing"],
+                     ("cifar10", "resnet18"): ["adversarial_training"],
+                     ("adult", "mlp"): ["adversarial_training", "randomized_smoothing"]}
 # Published clean-accuracy references (gap reported, not hidden). (value, source). Sources marked VERIFY
 # are literature values recalled, not read from a file in this session; check before camera-ready.
 # Bank/fraud use macro-F1 with our own rebalancing: no comparable published figure, so none is given.
@@ -183,7 +190,7 @@ def epsilons_for(attack: str, modality: str, mode: str = "fast") -> list[float]:
         return [0.1] if mode == "fast" else [0.1, 0.2]
     fam = get_attack(attack).family
     if fam == "poisoning":
-        return POISON_RATES[attack]
+        return IMAGE_BACKDOOR_RATES if (attack == "backdoor" and modality == "image") else POISON_RATES[attack]
     if fam == "shift":
         return [0.0]
     if fam == "corruption":
@@ -209,6 +216,10 @@ def blocks_for(spec: dict[str, Any], seed: int) -> list[str]:
         b.append("bandit")
     if seed == 0:
         b.append("maxbandit")
+    if seed == 0 or (mod == "tabular" and seed in (1, 2)):
+        b.append("fidelity")
+    if seed == 0:
+        b += [f"fidelity:{d}" for d in FIDELITY_DEFENCES.get((spec["dataset"], m), [])]
     return b
 
 
@@ -253,9 +264,9 @@ class UnitStore:
         cfg = {"spec": spec, "mode": mode, "seed": seed, "v": UNIT_VERSION}
         # Block parameters are part of the key, so changing a grid never reuses a stale unit.
         if block == "atk:backdoor":
-            cfg["rates"] = POISON_RATES["backdoor"]
-        if block in BLOCK_VERSION:
-            cfg["block_version"] = BLOCK_VERSION[block]
+            cfg["rates"] = epsilons_for("backdoor", spec["modality"], mode)
+        if block.split(":")[0] in BLOCK_VERSION:
+            cfg["block_version"] = BLOCK_VERSION[block.split(":")[0]]
         h = compute_config_hash(cfg)[:10]
         return f"{spec['dataset']}__{spec['model']}__s{seed}__{block.replace(':', '-')}__{h}"
 
@@ -450,11 +461,25 @@ def _blk_maxbandit(c: _Ctx) -> dict[str, Any]:
     return {"extra": {"maxbandit": bm, "replay_table": table}}
 
 
+def _blk_fidelity(c: _Ctx, defence: str | None = None) -> dict[str, Any]:
+    """Phase E: reference evaluation + cheap-scan replay table for one model of the fidelity zoo."""
+    from arena.fidelity import fidelity_unit
+
+    target = c.target if defence is None else compose_defences([defence], c.target, c.ds, seed=c.seed, device=c.device)
+    mod = c.spec["modality"]
+    n_pool = {"tabular": 200, "image": 100 if c.mode == "fast" else 500, "text": 20 if c.mode == "fast" else 100}[mod]
+    model_id = f"{c.spec['dataset']}/{c.spec['model']}" + (f"+{defence}" if defence else "") + f"/s{c.seed}"
+    return {"model_id": model_id, "extra": {"fidelity": fidelity_unit(target, c.ds, c.mode, c.seed, n_pool,
+                                                                     textattack_available())}}
+
+
 def _run_block(c: _Ctx, block: str) -> dict[str, Any]:
     if block == "train":
         return _blk_train(c)
     if block.startswith("atk:"):
         return _blk_attack(c, block[4:])
+    if block.startswith("fidelity"):
+        return _blk_fidelity(c, block.split(":", 1)[1] if ":" in block else None)
     return {"h2h4": _blk_h2h4, "h3": _blk_h3, "h5": _blk_h5, "bandit": _blk_bandit, "maxbandit": _blk_maxbandit}[block](c)
 
 
@@ -473,25 +498,22 @@ def select_specs(mode: str, only: list[str] | None) -> list[dict[str, Any]]:
     return [s for s in matrix(mode) if all(s[k] in vals for k, vals in flt.items())]
 
 
-def run_paper(mode: str = "fast", out_dir: str | Path = "outputs/paper_v2", seeds: list[int] | None = None,
-              only: list[str] | None = None, device: str = "cpu", resume: bool = False,
-              source: str = "real", specs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Run (or resume) the matrix unit by unit, rebuild the store from the units, and test H1-H6.
+# F2: hypotheses whose CI may straddle the threshold get extra seeds for the specs (and only the blocks)
+# that feed them. H1 (every spec) and H6-H8 (replay seeds) are not extended.
+HYP_EXTEND = {"H2": ({("image", "resnet18"), ("tabular", "mlp")}, ["h2h4"]),
+              "H3": ({("image", "resnet18")}, ["h3"]),
+              "H4": ({("image", "resnet18"), ("tabular", "mlp")}, ["h2h4"]),
+              "H5a": ({("tabular", "xgboost"), ("tabular", "mlp")}, ["h5"]),
+              "H5b": ({("tabular", "xgboost"), ("tabular", "mlp")}, ["h5"])}
 
-    `source="synthetic"` and `specs` exist for offline tests only; the paper uses real data.
-    """
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    seeds = list(seeds or [0, 1, 2, 3, 4])
-    n_attack = 100 if mode == "fast" else 1000
-    store = UnitStore(out)
-    specs = specs if specs is not None else select_specs(mode, only)
-    skipped: list[dict[str, str]] = []
-    keys: list[str] = []
+
+def _run_units(store: UnitStore, specs: list[dict], seeds: list[int], mode: str, n_attack: int, device: str,
+               resume: bool, source: str, only_blocks: list[str] | None = None) -> tuple[list[str], list[dict]]:
+    keys, skipped = [], []
     for spec in specs:
         tag0 = f"{spec['dataset']}/{spec['model']}"
         for seed in seeds:
-            blocks = blocks_for(spec, seed)
+            blocks = [b for b in blocks_for(spec, seed) if only_blocks is None or b in only_blocks or b == "train"]
             ukeys = {b: UnitStore.key(spec, mode, seed, b) for b in blocks}
             keys += ukeys.values()
             todo = [b for b in blocks if not (resume and store.done(ukeys[b]))]
@@ -510,7 +532,66 @@ def run_paper(mode: str = "fast", out_dir: str | Path = "outputs/paper_v2", seed
                 skipped.append({"run": tag0, "reason": str(exc)[:300]})
                 print(f"[skip] {tag0}: {str(exc)[:120]}", flush=True)
                 break
-    return export(out, mode, seeds, [store.load(k) for k in keys if store.done(k)], skipped)
+    return keys, skipped
+
+
+def run_paper(mode: str = "fast", out_dir: str | Path = "outputs/paper_v2", seeds: list[int] | None = None,
+              only: list[str] | None = None, device: str = "cpu", resume: bool = False,
+              source: str = "real", specs: list[dict[str, Any]] | None = None,
+              adaptive_seeds: bool = True, seed_cap: int | None = None) -> dict[str, Any]:
+    """Run (or resume) the matrix unit by unit, rebuild the store from the units, and test H1-H8.
+
+    `source="synthetic"` and `specs` exist for offline tests only; the paper uses real data.
+    Adaptive seeds (F2): an INCONCLUSIVE H2-H5 gets 2 more seeds for its specs and blocks, repeatedly,
+    up to `seed_cap` (7 in fast mode, 9 in full); every extension is logged in hypotheses.json.
+    """
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    seeds = list(seeds or [0, 1, 2, 3, 4])
+    n_attack = 100 if mode == "fast" else 1000
+    store = UnitStore(out)
+    specs = specs if specs is not None else select_specs(mode, only)
+    keys, skipped = _run_units(store, specs, seeds, mode, n_attack, device, resume, source)
+    payload = export(out, mode, seeds, [store.load(k) for k in dict.fromkeys(keys) if store.done(k)], skipped)
+    cap = seed_cap or (7 if mode == "fast" else 9)
+    extensions: list[dict[str, Any]] = []
+    while adaptive_seeds:
+        todo = [h["id"] for h in payload["hypotheses"] if h["id"] in HYP_EXTEND and h["verdict"] == "INCONCLUSIVE"]
+        used = max(seeds + [s for e in extensions for s in e["seeds"]])
+        if not todo or used + 1 >= cap:
+            if todo:
+                extensions.append({"hypotheses": todo, "seeds": [], "note": f"seed cap {cap} reached"})
+            break
+        new = list(range(used + 1, min(used + 3, cap)))
+        ext_specs = [s for s in specs if any((s["modality"], s["model"]) in HYP_EXTEND[h][0] for h in todo)]
+        blocks = sorted({b for h in todo for b in HYP_EXTEND[h][1]})
+        print(f"[F2] {todo} INCONCLUSIVE: seeds {new} for {len(ext_specs)} specs, blocks {blocks}", flush=True)
+        k2, sk2 = _run_units(store, ext_specs, new, mode, n_attack, device, True, source, only_blocks=blocks)
+        keys += k2
+        skipped += sk2
+        extensions.append({"hypotheses": todo, "seeds": new, "specs": [f"{s['dataset']}/{s['model']}" for s in ext_specs],
+                           "blocks": blocks})
+        payload = export(out, mode, seeds, [store.load(k) for k in dict.fromkeys(keys) if store.done(k)], skipped,
+                         extensions=extensions)
+    if extensions and not payload.get("seed_extensions"):
+        payload = export(out, mode, seeds, [store.load(k) for k in dict.fromkeys(keys) if store.done(k)], skipped,
+                         extensions=extensions)
+    return payload
+
+
+def export_only(out_dir: str | Path, mode: str = "fast") -> dict[str, Any]:
+    """Rebuild every table, figure and hypothesis from ALL unit files in <out>/units (no computation).
+
+    Used after chunked runs (e.g. by modality, or with different seed lists per modality), whose
+    per-chunk exports only see their own units. Seeds are reported as found in the units.
+    """
+    out = Path(out_dir)
+    units = [json.loads(q.read_text(encoding="utf-8")) for q in sorted((out / "units").glob("*.json"))]
+    units = [u for u in units if u.get("mode") == mode]
+    prev = out / "hypotheses.json"
+    ext = json.loads(prev.read_text(encoding="utf-8")).get("seed_extensions", []) if prev.exists() else []
+    seeds = sorted({u["seed"] for u in units})
+    return export(out, mode, seeds, units, [], extensions=ext)
 
 
 def _rebuild_store(out: Path, units: list[dict[str, Any]], libs: dict[str, str]) -> None:
@@ -585,7 +666,11 @@ def defence_sanity(col: _Collector) -> list[dict[str, Any]]:
     return rows
 
 
-def _hypotheses(col: _Collector, sanity: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _hypotheses(col: _Collector, sanity: list[dict[str, Any]], units: list[dict[str, Any]] | None = None,
+                fidelity: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    from arena.scoring.sensitivity import bootstrap_p, h6_secondary, holm, wilcoxon_less
+
+    units, fidelity = units or [], fidelity or {}
     out = []
 
     def add(hid, statement, keys, stat, thr, direction, note, finite_cols=None):
@@ -597,10 +682,11 @@ def _hypotheses(col: _Collector, sanity: list[dict[str, Any]]) -> list[dict[str,
         n = col.n_seeds(*keys)
         if finite_cols is not None:  # runs whose statistic is undefined do not count as evidence
             n = min(n, _Collector.n_finite(groups[keys[0]], finite_cols))
-        ci = hierarchical_bootstrap(groups, stat, n_boot=2000)
+        ci = hierarchical_bootstrap(groups, stat, n_boot=2000, return_boots=True)
         out.append({"id": hid, "statement": statement, "verdict": decide(ci, thr, direction, n),
                     "effect": ci["estimate"], "ci_low": ci["ci_low"], "ci_high": ci["ci_high"],
-                    "threshold": f"{direction} {thr}", "n_seeds": n, "bootstrap_unit": ci["unit"], "evidence": note})
+                    "threshold": f"{direction} {thr}", "n_seeds": n, "bootstrap_unit": ci["unit"], "evidence": note,
+                    "p_value": bootstrap_p(ci["boots"], thr, direction)})
 
     add("H1", "Text models have the highest evasion severity at equal visibility.",
         ["h1|text", "h1|image", "h1|tabular"], lambda m: m["h1|text"] - max(m["h1|image"], m["h1|tabular"]), 0.0, ">",
@@ -640,11 +726,80 @@ def _hypotheses(col: _Collector, sanity: list[dict[str, Any]]) -> list[dict[str,
     add("H6", "UCB reaches 95% of worst-case severity with >=40% fewer queries than the fixed suite.",
         ["h6"], lambda m: 1 - m["h6"][0] / m["h6"][1], 0.4, ">",
         "query reduction 1 - mean(q_UCB)/mean(q_RR) (ratio of means; censored runs charged the budget)")
+    if "h6" in col.g:  # F1: secondary (post hoc) statistics next to the registered one
+        h6 = np.concatenate([np.asarray(a, float) for a in col.g["h6"]])
+        clusters = np.concatenate([np.full(len(a), i) for i, a in enumerate(col.g["h6"])])
+        out[-1]["secondary"] = h6_secondary(h6[:, 0], h6[:, 1], clusters)
+    out.append(_h7(units, holm, wilcoxon_less))
+    out.append(_h8(fidelity))
+    # F4: Holm-Bonferroni over every hypothesis with a p-value; raw and adjusted decisions side by side.
+    adj = holm({h["id"]: h.get("p_value") for h in out})
+    for h in out:
+        a = adj.get(h["id"], {})
+        h["p_holm"] = a.get("p_adj")
+        h["verdict_holm"] = (h["verdict"] if h["verdict"] != "ACCEPT" else
+                             "ACCEPT" if a.get("p_adj") is not None and a["p_adj"] < 0.05 else "INCONCLUSIVE (after Holm)")
     return out
 
 
+def _h7(units: list[dict[str, Any]], holm: Any, wilcoxon_less: Any) -> dict[str, Any]:
+    """Pre-registered H7 (PAPER.md): max-bandit vs ucb1_mean on the Phase D replay runs."""
+    from arena.scoring.sensitivity import cluster_bootstrap
+    from arena.search.bandit import MAX_STRATEGIES
+
+    st = "A max-bandit strategy reaches 95% of worst-case severity with fewer queries than ucb1_mean."
+    runs = maxbandit_runs(units)
+    if runs.empty:
+        return {"id": "H7", "statement": st, "verdict": "NOT RUN", "evidence": "no maxbandit units"}
+    key = ["modality", "dataset", "model", "seed"]
+    base = runs[runs.strategy == "ucb1_mean"].set_index(key).q_to_target
+    per = {}
+    for s in MAX_STRATEGIES:
+        q = runs[runs.strategy == s].set_index(key).q_to_target.reindex(base.index)
+        per[s] = {"pooled_reduction": float(1 - q.sum() / base.sum()), "p": wilcoxon_less(q.to_numpy(), base.to_numpy()),
+                  "q": q.to_numpy()}
+    adj = holm({s: v["p"] for s, v in per.items()})
+    best = min(per, key=lambda s: adj[s]["p_adj"])
+    clusters = np.asarray(["/".join(map(str, k[:3])) for k in base.index])
+    ci = cluster_bootstrap({"u": base.to_numpy(), "m": per[best]["q"]}, clusters,
+                           lambda d: 1 - d["m"].sum() / d["u"].sum())
+    accept = any(v["pooled_reduction"] > 0 and adj[s]["p_adj"] < 0.05 for s, v in per.items())
+    reject = all(v["pooled_reduction"] <= 0 for v in per.values())
+    n_targets = len(set(clusters))
+    verdict = "ACCEPT" if accept else "REJECT" if reject else "INCONCLUSIVE"
+    if n_targets < 3:
+        verdict = "INSUFFICIENT DATA"
+    return {"id": "H7", "statement": st, "verdict": verdict, "effect": ci["estimate"], "ci_low": ci["ci_low"],
+            "ci_high": ci["ci_high"], "threshold": "> 0 and Holm p < 0.05", "n_seeds": 5, "n_targets": n_targets,
+            "bootstrap_unit": ci["unit"], "p_value": adj[best]["p_adj"], "best_strategy": best,
+            "per_strategy": {s: {"pooled_reduction": round(v["pooled_reduction"], 4), "p_raw": v["p"],
+                                 "p_holm": adj[s]["p_adj"]} for s, v in per.items()},
+            "evidence": f"pooled reduction 1 - sum(q_S)/sum(q_ucb1_mean) of {best}; paired one-sided Wilcoxon, "
+                        "Holm over 3 max strategies"}
+
+
+def _h8(fid: dict[str, Any]) -> dict[str, Any]:
+    """Pre-registered H8 (PAPER.md): scan at 10% budget vs reference, Kendall tau-b across all models."""
+    st = "A scan at 10% of the reference budget ranks models with Kendall tau >= 0.7 against the reference."
+    if not fid:
+        return {"id": "H8", "statement": st, "verdict": "NOT RUN", "evidence": "no fidelity units"}
+    summ = fid["summary"]
+    row = summ[(summ.scope == "all") & (summ.budget_frac == 0.10) & (summ.strategy == fid["best_strategy"])]
+    if row.empty:
+        return {"id": "H8", "statement": st, "verdict": "NOT RUN", "evidence": "no 10% scan rows"}
+    r = row.iloc[0]
+    lo, hi = r.tau_ci_low, r.tau_ci_high
+    verdict = ("INSUFFICIENT DATA" if r.n_models < 10 else "ACCEPT" if lo > 0.7 else "REJECT" if hi < 0.7
+               else "INCONCLUSIVE")
+    return {"id": "H8", "statement": st, "verdict": verdict, "effect": round(float(r.kendall_tau), 4),
+            "ci_low": round(float(lo), 4), "ci_high": round(float(hi), 4), "threshold": "> 0.7 (CI lower bound)",
+            "n_models": int(r.n_models), "bootstrap_unit": "models", "p_value": float(r["p_tau_le_0.7"]),
+            "strategy": fid["best_strategy"], "strategy_chosen_from": fid["chosen_from"],
+            "evidence": "Kendall tau-b, scan (10% budget, replay seeds 0-4) vs reference test-time severity"}
+
+
 def export(out: Path, mode: str, seeds: list[int], units: list[dict[str, Any]],
-           skipped: list[dict[str, str]]) -> dict[str, Any]:
+           skipped: list[dict[str, str]], extensions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Write every table from the unit files (deterministic tables carry no wall-clock times)."""
     libs = collect_library_versions()
     _rebuild_store(out, units, libs)
@@ -652,7 +807,8 @@ def export(out: Path, mode: str, seeds: list[int], units: list[dict[str, Any]],
     findings = [f for u in units for f in u.get("findings", [])]
     col = _Collector(units)
     sanity = defence_sanity(col)
-    hyps = _hypotheses(col, sanity)
+    fid = _fidelity_outputs(out, units, mode)
+    hyps = _hypotheses(col, sanity, units=units, fidelity=fid)
     timing_cols = ["train_seconds", "latency_ms"]
     runs = pd.DataFrame(rows)
     summary = pd.DataFrame()
@@ -692,6 +848,7 @@ def export(out: Path, mode: str, seeds: list[int], units: list[dict[str, Any]],
                "decision_rule": "ACCEPT/REJECT only if the 95% CI excludes the threshold; "
                                 "INSUFFICIENT DATA with < 3 seeds",
                "hypotheses": hyps, "defence_sanity": sanity, "skipped": skipped, "library_versions": libs,
+               "seed_extensions": extensions or [], "multiplicity": "Holm-Bonferroni over H1-H8 (p_holm, verdict_holm)",
                "n_units": len(units),
                "limitations": [x.strip() for x in __doc__.split("KNOWN LIMITATIONS")[1].split(";")]}
     (out / "hypotheses.json").write_text(json.dumps(_jsonable(payload), indent=2, default=str), encoding="utf-8")
@@ -772,6 +929,48 @@ def strategy_summary(runs: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
+def best_strategy_for(out: Path, units: list[dict[str, Any]], mode: str) -> tuple[str | None, str]:
+    """Pre-registered H8 rule: the strategy with the highest mean anytime AUC in the FAST-mode run."""
+    from arena.ablations import best_strategy
+
+    src, chosen_from = units, "this run"
+    if mode != "fast":
+        import os
+
+        cands = [Path(os.environ["ARENA_FAST_DIR"])] if os.environ.get("ARENA_FAST_DIR") else [out / "fast", out.parent / "fast"]
+        fast = next((c for c in cands if any((c / "units").glob("*__maxbandit__*.json"))), None)
+        if fast is not None:
+            src = [json.loads(q.read_text(encoding="utf-8")) for q in sorted((fast / "units").glob("*__maxbandit__*.json"))]
+            chosen_from = f"fast-mode run {fast}"
+        else:
+            chosen_from = "this run (DEVIATION: fast-mode maxbandit units not found)"
+    src = [u for u in src if u["block"] == "maxbandit"]
+    return (best_strategy(src) if src else None), chosen_from
+
+
+def _fidelity_outputs(out: Path, units: list[dict[str, Any]], mode: str) -> dict[str, Any]:
+    """Phase E tables (fidelity rows + summary) and the tau-vs-budget figure; returns the H8 inputs."""
+    from arena.fidelity import fidelity_rows, fidelity_summary
+
+    fu = [u for u in units if u["block"].startswith("fidelity")]
+    if not fu:
+        return {}
+    best, chosen_from = best_strategy_for(out, units, mode)
+    strategies = [x for x in dict.fromkeys([best, "round_robin"]) if x]
+    rows = fidelity_rows(fu, strategies)
+    summ = fidelity_summary(rows)
+    write_table(rows.drop(columns=["reference_seconds", "scan_seconds_est"]), out / "tables" / "fidelity_rows", "%.4f")
+    write_table(summ.drop(columns=["mean_scan_seconds_est", "mean_reference_seconds"]), out / "tables" / "fidelity", "%.3f")
+    write_table(summ[["scope", "budget_frac", "strategy", "false_pass_rate", "false_fail_rate", "n_ref_high", "n_models"]],
+                out / "tables" / "gate_errors", "%.3f")
+    summ[["scope", "budget_frac", "strategy", "mean_scan_seconds_est", "mean_reference_seconds"]].to_csv(
+        out / "fidelity_timings.csv", index=False)
+    from arena.report.plots import plot_fidelity
+
+    plot_fidelity(summ, out / "figures" / "fidelity_tau")
+    return {"summary": summ, "best_strategy": best, "chosen_from": chosen_from, "n_models": int(rows.model_id.nunique())}
+
+
 def _maxbandit_outputs(out: Path, units: list[dict[str, Any]]) -> None:
     """Phase D tables and anytime-curve figures (fraction of worst case found vs normalised queries)."""
     runs = maxbandit_runs(units)
@@ -801,12 +1000,24 @@ def _results_md(out: Path, payload: dict[str, Any], summary: pd.DataFrame) -> No
     lines = [f"# ARENA results ({payload['mode']} mode, seeds {payload['seeds']})", "",
              "Generated by `arena reproduce --paper`; do not edit by hand.", "",
              f"Decision rule: {payload['decision_rule']}. Bootstrap: {payload['bootstrap_unit']}.", "",
-             "## Hypotheses", "", "| H | Verdict | Effect | 95% CI | Threshold | Seeds | Statistic |",
-             "|---|---|---|---|---|---|---|"]
+             "## Hypotheses", "", "| H | Verdict | Holm-adjusted | Effect | 95% CI | Threshold | p | p (Holm) | Seeds | Statistic |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
+    fmt = lambda v: "--" if v is None or (isinstance(v, float) and not np.isfinite(v)) else f"{v:.4g}"  # noqa: E731
     for h in payload["hypotheses"]:
         ci = f"[{h['ci_low']}, {h['ci_high']}]" if "ci_low" in h else "--"
-        lines.append(f"| {h['id']} | **{h['verdict']}** | {h.get('effect', '--')} | {ci} | "
-                     f"{h.get('threshold', '--')} | {h.get('n_seeds', '--')} | {h['evidence']} |")
+        lines.append(f"| {h['id']} | **{h['verdict']}** | {h.get('verdict_holm', '--')} | {h.get('effect', '--')} | {ci} | "
+                     f"{h.get('threshold', '--')} | {fmt(h.get('p_value'))} | {fmt(h.get('p_holm'))} | "
+                     f"{h.get('n_seeds', h.get('n_models', '--'))} | {h['evidence']} |")
+    for h in payload["hypotheses"]:
+        if h.get("secondary"):
+            sec = h["secondary"]
+            lines += ["", f"{h['id']} secondary statistics ({sec['label']}): pooled reduction "
+                      f"{sec['pooled_reduction']['estimate']} [{sec['pooled_reduction']['ci_low']}, {sec['pooled_reduction']['ci_high']}], "
+                      f"median log-ratio {sec['median_log_ratio']['estimate']}, win rate {sec['win_rate']}, "
+                      f"Wilcoxon p {sec['wilcoxon_p_less']}, pilot mean-of-ratios {sec['mean_per_run_ratio_pilot_statistic']}."]
+    if payload.get("seed_extensions"):
+        lines += ["", "Seed extensions (F2): " + "; ".join(f"{e['hypotheses']} -> seeds {e['seeds']} {e.get('note', '')}"
+                                                            for e in payload["seed_extensions"])]
     lines += ["", "## Defence sanity (own-threat protection, pooled)", "",
               "| Defence | Own threat | Protection | 95% CI | Status |", "|---|---|---|---|---|"]
     lines += [f"| {r['defence']} | {r['own_threat']} | {r['protection']} | [{r['ci_low']}, {r['ci_high']}] | {r['status']} |"

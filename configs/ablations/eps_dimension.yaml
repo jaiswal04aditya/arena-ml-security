@@ -1,0 +1,5 @@
+# Phase H1-ablation: does choosing epsilon (attack x epsilon arms) help the bandit?
+name: eps_dimension
+source_run: outputs/paper_v2/fast   # replays the maxbandit units of this run
+strategy: auto                      # best Phase D strategy (highest mean anytime AUC)
+seeds: [0, 1, 2, 3, 4]

@@ -114,6 +114,7 @@ def hierarchical_bootstrap(
     n_boot: int = 2000,
     confidence: float = 0.95,
     seed: int = 0,
+    return_boots: bool = False,
 ) -> dict[str, Any]:
     """Two-level bootstrap (Saravanan et al., 2020): resample seeds, then samples within each seed.
 
@@ -139,8 +140,11 @@ def hierarchical_bootstrap(
     boots = boots[np.isfinite(boots)]
     alpha = (1.0 - confidence) / 2.0
     lo, hi = (np.quantile(boots, [alpha, 1 - alpha]) if len(boots) else (np.nan, np.nan))
-    return {"estimate": round(point, 4), "ci_low": round(float(lo), 4), "ci_high": round(float(hi), 4),
-            "n_boot": int(len(boots)), "unit": "seeds>samples", "confidence": confidence}
+    out = {"estimate": round(point, 4), "ci_low": round(float(lo), 4), "ci_high": round(float(hi), 4),
+           "n_boot": int(len(boots)), "unit": "seeds>samples", "confidence": confidence}
+    if return_boots:
+        out["boots"] = boots
+    return out
 
 
 MIN_SEEDS = 3
@@ -223,3 +227,86 @@ def weight_sensitivity(findings: Any, deltas: tuple[float, ...] = (0.1, 0.2), ba
                                  "kendall_tau": round(float(tau), 4) if np.isfinite(tau) else 1.0,
                                  f"top{top_k}_overlap": round(overlap, 4)})
     return pd.DataFrame(rows)
+
+
+# ---- Phase F: multiplicity, p-values, effect sizes ------------------------------------------------
+def holm(pvals: dict[str, float], alpha: float = 0.05) -> dict[str, dict[str, Any]]:
+    """Holm-Bonferroni step-down (Holm, 1979). NaN p-values are excluded from the family.
+
+    Returns {name: {"p": raw, "p_adj": adjusted (monotone), "reject_null": bool}}.
+    """
+    items = sorted(((k, float(p)) for k, p in pvals.items() if p is not None and np.isfinite(p)), key=lambda kv: kv[1])
+    m, out, running = len(items), {}, 0.0
+    stop = False
+    for i, (k, p) in enumerate(items):
+        running = max(running, min(1.0, (m - i) * p))
+        stop = stop or p > alpha / (m - i)
+        out[k] = {"p": p, "p_adj": running, "reject_null": not stop}
+    for k, p in pvals.items():
+        out.setdefault(k, {"p": p, "p_adj": np.nan, "reject_null": False})
+    return out
+
+
+def bootstrap_p(boots: np.ndarray, threshold: float, direction: str) -> float:
+    """One-sided bootstrap p-value: share of replicates on the null side of the threshold."""
+    b = np.asarray(boots, float)
+    b = b[np.isfinite(b)]
+    if not len(b):
+        return np.nan
+    return float(np.mean(b <= threshold) if direction == ">" else np.mean(b >= threshold))
+
+
+def wilcoxon_less(a: np.ndarray, b: np.ndarray) -> float:
+    """One-sided paired Wilcoxon signed-rank p-value for a < b (zero differences dropped)."""
+    from scipy.stats import wilcoxon
+
+    d = np.asarray(a, float) - np.asarray(b, float)
+    d = d[d != 0]
+    if len(d) < 1:
+        return 1.0
+    return float(wilcoxon(d, alternative="less", zero_method="wilcox").pvalue)
+
+
+def cluster_bootstrap(values: dict[str, np.ndarray], clusters: np.ndarray, stat: Any, n_boot: int = 2000,
+                      seed: int = 0) -> dict[str, float]:
+    """Percentile CI of `stat(values)` resampling whole clusters (e.g. targets) with replacement."""
+    rng = np.random.default_rng(seed)
+    ids = np.unique(clusters)
+    point = float(stat(values))
+    boots = []
+    for _ in range(n_boot):
+        pick = rng.choice(ids, size=len(ids), replace=True)
+        idx = np.concatenate([np.where(clusters == c)[0] for c in pick])
+        boots.append(stat({k: np.asarray(v)[idx] for k, v in values.items()}))
+    boots = np.asarray(boots, float)
+    boots = boots[np.isfinite(boots)]
+    lo, hi = np.quantile(boots, [0.025, 0.975]) if len(boots) else (np.nan, np.nan)
+    return {"estimate": round(point, 4), "ci_low": round(float(lo), 4), "ci_high": round(float(hi), 4),
+            "n_clusters": int(len(ids)), "unit": "clusters (targets)"}
+
+
+def h6_secondary(q_ucb: np.ndarray, q_rr: np.ndarray, clusters: np.ndarray) -> dict[str, Any]:
+    """Secondary (post hoc) H6 statistics, added in Phase F after the pilot exposed the instability.
+
+    Why: the pilot's original statistic, the mean of per-run ratios 1 - q_UCB/q_RR, is dominated by
+    a single run (adult/MLP seed 2: round-robin hit the target in 24 queries, UCB was censored at
+    56,000, so that run alone contributed 1 - 56000/24 = -2332). Ratios of a heavy-tailed, censored
+    quantity are unstable. The registered statistic (ratio of means, PAPER.md) is reported unchanged;
+    these are reported alongside, labelled post hoc:
+      * pooled reduction 1 - sum(q_UCB) / sum(q_RR)  (CI: bootstrap over targets);
+      * median log-ratio log(q_UCB / q_RR)           (CI: bootstrap over targets);
+      * win rate P(q_UCB < q_RR) + 0.5 P(tie);
+      * one-sided paired Wilcoxon signed-rank p (q_UCB < q_RR);
+      * the pilot's mean of per-run ratios, for transparency only.
+    """
+    u, r = np.asarray(q_ucb, float), np.asarray(q_rr, float)
+    v = {"u": u, "r": r}
+    return {
+        "label": "secondary (post hoc)",
+        "pooled_reduction": cluster_bootstrap(v, clusters, lambda d: 1 - d["u"].sum() / d["r"].sum()),
+        "median_log_ratio": cluster_bootstrap(v, clusters, lambda d: float(np.median(np.log(d["u"] / d["r"])))),
+        "win_rate": round(float(np.mean((u < r) + 0.5 * (u == r))), 4),
+        "wilcoxon_p_less": round(wilcoxon_less(u, r), 6),
+        "mean_per_run_ratio_pilot_statistic": round(float(np.mean(1 - u / r)), 4),
+        "n_runs": int(len(u)),
+    }

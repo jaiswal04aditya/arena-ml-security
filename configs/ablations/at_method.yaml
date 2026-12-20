@@ -1,0 +1,7 @@
+# Phase H3-ablation: FGSM-RS vs multi-step PGD adversarial training (the H2 quantity).
+name: at_method
+methods: [fgsm_rs, pgd]
+seeds: [0, 1, 2]
+targets:
+  - {modality: image, dataset: fashion_mnist, model: resnet18}
+  - {modality: tabular, dataset: adult, model: mlp}

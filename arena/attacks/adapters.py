@@ -238,3 +238,113 @@ class TextAttackDeepWordBug(TextAttackAdapterAttack):
     name = "ta_deepwordbug"
     recipe = "deepwordbug"
     v_score = 0.75  # typos are more visible than synonym swaps
+
+
+class AutoAttackAdapter(Attack):
+    """AutoAttack (Croce & Hein, ICML 2020), L-inf, via the `autoattack` package (`arena[robustbench]`).
+
+    The Phase E image reference evaluation. Runs the "standard" version (APGD-CE, APGD-T, FAB-T,
+    Square) on the target's own torch module, or the "rand" version (EOT) for randomised defences.
+
+    DECISIONS
+    * Defences that wrap a base model with a preprocessing function (input preprocessing, randomised
+      smoothing) are attacked through a straight-through module, forward = base(x + (g(x) - x).detach()),
+      i.e. BPDA (Athalye et al., 2018), so gradient masking cannot fake robustness.
+    * Queries = sample-forward passes through the module (counted by a hook), charged to the target.
+    * K/C/V: white-box like PGD (K 0.3, V 0.85) but costlier (C 0.6).
+    """
+
+    name = "autoattack"
+    family = "evasion"
+    access = "white-box"
+    supported_modalities = (Modality.IMAGE,)
+    requires_gradients = False
+    k_score = 0.3
+    c_score = 0.6
+    v_score = 0.85
+
+    @staticmethod
+    def _module(target: Target) -> Any:
+        import numpy as np
+        import torch
+
+        base = target.metadata.get("base_target")
+        pre = target.metadata.get("preprocess_fn")
+        if base is not None and pre is not None and hasattr(base, "raw_model"):
+            class _STE(torch.nn.Module):
+                def __init__(self) -> None:
+                    super().__init__()
+                    self.base = base.raw_model
+
+                def forward(self, x):  # noqa: ANN001, ANN201
+                    with torch.no_grad():
+                        px = torch.from_numpy(np.asarray(pre(x.detach().cpu().numpy()), dtype=np.float32)).to(x.device)
+                    return self.base(x + (px - x).detach())
+
+            return _STE(), base
+        if hasattr(target, "raw_model") and isinstance(target.raw_model, torch.nn.Module):
+            return target.raw_model, target
+        return None, None
+
+    def check_applicable(self, target: Target, dataset: DatasetBundle) -> tuple[bool, str]:
+        if target.modality not in self.supported_modalities:
+            return False, f"{self.name} supports image models only."
+        try:
+            import autoattack  # noqa: F401
+        except Exception as exc:  # noqa: BLE001
+            return False, f"not run: autoattack unavailable ({type(exc).__name__}: {exc}); install `arena[robustbench]`."
+        if self._module(target)[0] is None:
+            return False, "not run: no differentiable torch module behind this target."
+        return True, ""
+
+    def run(self, target: Target, dataset: DatasetBundle, budget: AttackBudget,
+            X_eval: Any | None = None, y_eval: Any | None = None) -> AttackResult:
+        import time
+
+        import numpy as np
+        import torch
+        from autoattack import AutoAttack
+
+        from arena.core.runner import compute_metrics
+        from arena.data.base import select_attack_subset
+
+        ok, reason = self.check_applicable(target, dataset)
+        if not ok:
+            return self.not_applicable(target, budget, reason)
+        t0 = time.perf_counter()
+        if X_eval is None or y_eval is None:
+            X_sub, y_sub, _ = select_attack_subset(target, dataset.X_test, dataset.y_test,
+                                                   max_samples=budget.n_samples, seed=budget.seed)
+        else:
+            X_sub, y_sub = np.asarray(X_eval, np.float32), np.asarray(y_eval, int)
+        if len(X_sub) == 0:
+            return self.not_applicable(target, budget, "No initially correct samples to attack.")
+        module, charge = self._module(target)
+        device = next(module.parameters()).device
+        counted = {"n": 0}
+        hook = module.register_forward_pre_hook(lambda m, inp: counted.__setitem__("n", counted["n"] + len(inp[0])))
+        version = "rand" if int(target.metadata.get("eot_samples", 1)) > 1 else "standard"
+        try:
+            module.eval()
+            adv = AutoAttack(module, norm="Linf", eps=float(budget.epsilon), version=version, device=str(device),
+                             verbose=False, seed=int(budget.seed))
+            x_adv = adv.run_standard_evaluation(torch.from_numpy(np.asarray(X_sub, np.float32)).to(device),
+                                                torch.from_numpy(np.asarray(y_sub, np.int64)).to(device),
+                                                bs=int(budget.extra.get("batch_size", 100)))
+        finally:
+            hook.remove()
+        X_adv = x_adv.detach().cpu().numpy().astype(np.float32)
+        charge.query_counter.record_gradient(counted["n"])
+        clean_preds, adv_preds = target.predict(X_sub), target.predict(X_adv)
+        correct = clean_preds == y_sub
+        return AttackResult(
+            attack_name=self.name, family=self.family, access=self.access, modality=target.modality.value,
+            status="ok", epsilon=budget.epsilon, owasp_id=self.owasp_id,
+            clean_metric=compute_metrics(y_sub, clean_preds, dataset.primary_metric)["primary"],
+            robust_metric=compute_metrics(y_sub, adv_preds, dataset.primary_metric)["primary"],
+            attack_success_rate=float(np.mean(adv_preds[correct] != y_sub[correct])) if correct.any() else 0.0,
+            per_sample_success=(adv_preds[correct] != y_sub[correct]).astype(np.int8),
+            queries_used=int(counted["n"]), elapsed_seconds=round(time.perf_counter() - t0, 4),
+            constraint_valid=bool(np.max(np.abs(X_adv - X_sub)) <= budget.epsilon + 1e-5),
+            X_adv=X_adv, y_eval=y_sub, details={"autoattack_version": version, "module": type(module).__name__},
+        )

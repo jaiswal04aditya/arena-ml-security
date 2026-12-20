@@ -1,0 +1,3 @@
+# Phase H5-ablation: severity weights (summarises the Phase C4 sensitivity table of source_run).
+name: severity_weights
+source_run: outputs/paper_v2/fast
