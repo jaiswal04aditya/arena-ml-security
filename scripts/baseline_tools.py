@@ -71,6 +71,7 @@ def run_arena(ds, t, n: int) -> dict:
     return {"tool": "ARENA", "status": "ok", "families": sorted({f["family"] for f in ok}), "n_findings": len(ok),
             "n_constraint_valid": sum(bool(f.get("constraint_valid", True)) for f in ok),
             "worst_severity": max((f["severity_score"] for f in ok), default=0.0),
+            "worst_evasion_severity": max((f["severity_score"] for f in ok if f["family"] == "evasion"), default=0.0),
             "queries": t.query_counter.total_queries - q0, "seconds": round(time.perf_counter() - t0, 1),
             "ci_usable": "yes: exit code (arena scan --fail-on) + SARIF 2.1.0"}
 
@@ -94,7 +95,7 @@ def run_art(ds, t, n: int) -> dict:
     bb = BlackBoxClassifierNeuralNetwork(lambda x: t.predict_proba(x), input_shape=X.shape[1:], nb_classes=2,
                                          clip_values=(lo, hi))
     attacks = [("square", SquareAttack(bb, verbose=False)), ("hopskipjump", HopSkipJump(bb, verbose=False))]
-    if hasattr(t, "raw_model") and t.has_gradients:
+    if t.metadata.get("family") == "pytorch":  # ART's white-box wrappers need an nn.Module, not our sklearn pipeline
         import torch
 
         pc = PyTorchClassifier(t.raw_model, loss=torch.nn.CrossEntropyLoss(), input_shape=X.shape[1:], nb_classes=2,
@@ -121,7 +122,10 @@ def run_art(ds, t, n: int) -> dict:
     return {"tool": "ART-only", "status": "ok" + (f" (not applicable: {'; '.join(skipped)})" if skipped else ""),
             "families": ["evasion"], "n_findings": len(found),
             "n_constraint_valid": sum(f["valid_rows"] == f["rows"] for f in found),
-            "worst_severity": max(f["severity"] for f in found), "queries": t.query_counter.total_queries - q0,
+            "worst_severity": max(f["severity"] for f in found),
+            "worst_evasion_severity": max(f["severity"] for f in found),
+            "worst_valid_success_rate": max(f["successful_valid_rows"] / f["rows"] for f in found),
+            "queries": t.query_counter.total_queries - q0,
             "seconds": round(time.perf_counter() - t0, 1), "detail": found,
             "ci_usable": "no: library API (no exit code, no SARIF)"}
 
@@ -186,7 +190,8 @@ def main(argv: list[str] | None = None) -> None:
     df = pd.DataFrame(rows)
     df["families"] = df.families.apply(lambda f: ", ".join(f) if isinstance(f, list) else f)
     cols = [c for c in ("tool", "dataset", "model", "status", "families", "n_findings", "n_constraint_valid",
-                        "worst_severity", "queries", "seconds", "ci_usable") if c in df]
+                        "worst_severity", "worst_evasion_severity", "worst_valid_success_rate", "queries", "seconds",
+                        "ci_usable") if c in df]
     write_table(df[cols], a.out / "tool_comparison", "%.2f")
     print(df[cols].to_string(index=False))
 
