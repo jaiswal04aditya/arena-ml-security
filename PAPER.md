@@ -2,7 +2,8 @@
 
 This document covers what the paper claims, which experiment supports each claim, how each
 hypothesis is tested, and what still has to be done before submission. Numbers are not repeated
-here. They come from `outputs/paper/RESULTS.md`, which `arena reproduce --paper` regenerates.
+here. They come from `outputs/paper_v2/<run>/RESULTS.md` and the generated tables, which
+`arena reproduce --paper` and `arena paper-assets` regenerate; the paper source is `paper/main.tex`.
 
 ## Positioning
 
@@ -10,24 +11,27 @@ ARENA is a **research artifact with a usable tool attached**: the paper is the c
 the tool is what makes it reproducible. It is written up as an empirical benchmark/evaluation
 paper, not as a product or a new attack.
 
-Working title: *ARENA: Budget-Aware Red/Blue Evaluation of Image, Tabular and Text Classifiers*.
+Working title: *ARENA: Budgeted Red-Teaming of Image, Tabular and Text Classifiers, and When a Cheap
+Scan Can Be Trusted*.
 
 ### Contributions (what we can defend)
-1. **One threat model across three modalities.** The same target interface, constraint handling
-   and 0–10 ML-Severity score for evasion, corruption, shift and poisoning on image, tabular and
-   text classifiers, all on real public data. This makes results comparable across modalities;
-   most prior work studies one modality at a time.
-2. **Budget-aware red-teaming as best-arm identification.** A UCB1 bandit over (attack, ε) arms,
-   evaluated against a fixed round-robin suite. The metric is queries until the recommended
-   arm's true severity reaches and holds ≥95% of the exhaustive worst case (H6).
-3. **An empirical study with pre-registered hypotheses (H1–H6).** Each hypothesis has a fixed
-   effect statistic, a threshold and a decision rule, with hierarchical-bootstrap CIs. Negative
-   and inconclusive results are reported as such.
-4. **Cross-family defence transfer under faithful evaluation.** The victim's defence pipeline is
-   re-run on poisoned data, and preprocessing defences are evaluated against BPDA+EOT adaptive
-   attacks (H3, H4).
-5. **Open, CI-ready tooling.** `arena scan` turns the evaluation into a SARIF-emitting CI gate.
-   This is secondary in the paper; it belongs in a short "tooling" section or the appendix.
+1. **A cross-modality threat model and benchmark.** One target interface, constraint handling and a
+   0–10 ML-Severity score reported per threat family (evasion, corruption, shift, poisoning) for
+   image, tabular and text classifiers on public data, with published checkpoints (RobustBench,
+   TextAttack) whose clean accuracy is reproduced, and CPU-trained models whose gap is reported.
+2. **Red-teaming as a max-bandit.** Mean-seeking (UCB1) and max-seeking (UCB-max, Threshold Ascent,
+   successive halving) strategies compared on identical replayed rewards: queries to reach and hold
+   95% of the exhaustive worst case, anytime curves, win rates (H6, H7).
+3. **Scan fidelity of budgeted CI scans.** Kendall τ between scans at 1–25% of a reference budget
+   (AutoAttack, TextAttack, exhaustive constrained sweeps) and the reference, across a zoo of 20+
+   models, with CI-gate false-pass and false-fail rates (H8).
+4. **Defence transfer under adaptive evaluation.** BPDA+EOT re-attack of preprocessing defences (H3)
+   and cross-family transfer that is only claimed when each defence passes its own-threat diagonal
+   control (H4).
+
+Supporting the claims: pre-registered hypotheses (H1–H8) with fixed statistics and decision rules,
+hierarchical-bootstrap CIs, INSUFFICIENT DATA below 3 seeds, Holm correction, and every negative or
+inconclusive result reported. The CI gate (`arena scan`, SARIF) is tooling, not a contribution.
 
 ### What we do NOT claim
 - A new attack or defence.
@@ -111,24 +115,40 @@ were fixed beforehand; nothing was chosen from those runs.
     transformers are frozen published checkpoints.
   - Shift sets are only where a real one exists: CIFAR-10.1, IMDb↔SST-2, and chronological
     splits for Bank and Fraud.
-- **Conclusion.** Six hypotheses are tested. The CIs are reported at 95% per hypothesis with no
-  multiplicity correction, so readers should treat borderline verdicts with care. A
-  Bonferroni-adjusted 99.2% CI is easy to add if a reviewer asks.
+- **Conclusion.** Eight hypotheses are tested. Raw verdicts use 95% CIs per hypothesis; Holm-adjusted
+  verdicts over H1–H8 are reported side by side (Phase F).
+- **H6 statistic.** The ratio of means was adopted after a one-seed pilot in which the earlier mean of
+  per-run ratios was dominated by a single run; both statistics are reported (secondary, post hoc).
 
 ## Before submission (checklist)
 
-- [ ] Run `arena reproduce --paper --full` (1000 attacked samples). Use a GPU if one is available
-      so the image models train to near-published accuracy.
-- [ ] Replace the lexicon text attacks with the TextAttack recipes (counter-fitted embeddings +
-      USE) behind `TextAttackAdapterAttack`, or keep the lexicon versions and state the lower-bound
-      caveat prominently.
-- [ ] Add multi-step PGD adversarial training as an ablation of FGSM-RS for H2.
-- [ ] Increase the seeds to 5 for the configurations whose CIs straddle a threshold.
-- [ ] Figures: severity heatmap (threat × modality), Pareto fronts, self-play rounds, bandit
-      queries-to-95% curves. These are generated by the notebook and `arena/report/plots.py`.
-- [ ] Artifact appendix: exact commands, hardware, runtime and `library_versions` from
-      `hypotheses.json`.
-- [ ] Fill in the authors and the repository URL in the README citation.
+Done (research-upgrade branch):
+- [x] Measurement bugs fixed: integer rounding broke the tabular ε ball; training-range clipping
+      dragged rows; imbalanced models use validation-tuned thresholds (Phase A).
+- [x] Resumable, filterable `arena reproduce` with per-unit timing (Phase A).
+- [x] Published checkpoints: 3 RobustBench CIFAR-10 models (clean accuracy reproduced exactly on the
+      full test set) and 5 TextAttack text models (within 1 point) (Phase B).
+- [x] TextAttack recipes (TextFooler, BAE, DeepWordBug) behind `TextAttackAdapterAttack`; USE replaced
+      by TextAttack's SBERT encoder (TensorFlow conflicts with the pinned stack), labelled per finding.
+- [x] Per-family severity, poisoning resistance, severity guards, ±0.1/±0.2 weight sensitivity (Phase C).
+- [x] Max-bandit strategies and replay benchmark (Phase D); H7/H8 pre-registered before their runs.
+- [x] Scan-fidelity study with AutoAttack/TextAttack references (Phase E).
+- [x] H6 secondary statistics, Holm over H1–H8, adaptive seeds, effect sizes with CIs (Phase F).
+- [x] Tool comparison (ART defaults, Giskard; Counterfit not installable on Python 3.11) (Phase G).
+- [x] Ablations incl. multi-step PGD adversarial training vs FGSM-RS (Phase H).
+- [x] Severity-validation user-study kit (Phase I); no participant data collected yet.
+- [x] Figures and tables generated by `arena paper-assets`; `paper/main.tex` with `\input` tables.
+- [x] Artifact: Dockerfile, `CITATION.cff`, `scripts/make_release.py`, `artifact.json`,
+      `scripts/check_reproducible.py`.
+
+Remaining:
+- [ ] Run the confirmatory full-mode protocol on a GPU (`notebooks/full_run_gpu.ipynb`), then
+      `arena reproduce --paper --full --export-only` and `arena paper-assets --full --run outputs/paper_v2`.
+- [ ] Collect the user-study responses and run `scripts/user_study_analyse.py`.
+- [ ] Verify the references marked `VERIFY` in `paper/references.bib`.
+- [ ] Compile `paper/main.tex` with pdflatex + bibtex (no TeX toolchain on the development laptop).
+- [ ] Fill in authors (after double-blind review) in `CITATION.cff` and the README citation.
+- [ ] Check the venue's page limit and move tables to an appendix as needed.
 
 ## Venue fit
 

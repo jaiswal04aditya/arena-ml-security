@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use ARENA, please cite it as below."
+title: "ARENA: Budgeted Red-Teaming of Image, Tabular and Text Classifiers, and When a Cheap Scan Can Be Trusted"
+type: software
+# Authors are withheld while the paper is under double-blind review; fill in before release.
+authors:
+  - name: "ARENA authors"
+version: 0.2.0
+license: MIT
+keywords:
+  - adversarial machine learning
+  - robustness evaluation
+  - red-teaming
+  - multi-armed bandits
+  - ML security

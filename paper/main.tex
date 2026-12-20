@@ -1,0 +1,230 @@
+% ARENA paper. Build: run `arena reproduce --paper` and `arena paper-assets` first (see the Artifact
+% Appendix), then from paper/: pdflatex main && bibtex main && pdflatex main && pdflatex main.
+% Every number in a table or figure is \input/\includegraphics from ../outputs/paper_v2; none is typed.
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,url,cite}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\todo}[1]{\textcolor{red}{[\textbf{TODO:} #1]}}
+\newcommand{\assets}{../outputs/paper_v2}
+\newcommand{\inputtable}[1]{\IfFileExists{\assets/tables/#1.tex}{\resizebox{\linewidth}{!}{\input{\assets/tables/#1.tex}}}{\todo{pending: tables/#1.tex}}}
+\newcommand{\inputwidetable}[1]{\IfFileExists{\assets/tables/#1.tex}{\resizebox{\textwidth}{!}{\input{\assets/tables/#1.tex}}}{\todo{pending: tables/#1.tex}}}
+\newcommand{\inputfig}[2]{\IfFileExists{\assets/figures/#1.pdf}{\includegraphics[width=#2]{\assets/figures/#1.pdf}}{\todo{pending: figures/#1.pdf}}}
+\IfFileExists{\assets/paper_run.tex}{\input{\assets/paper_run.tex}}{\newcommand{\paperrun}{\todo{pending run}}\newcommand{\paperrundir}{--}}
+\IfFileExists{\assets/results_macros.tex}{\input{\assets/results_macros.tex}}{}
+
+\begin{document}
+\title{ARENA: Budgeted Red-Teaming of Image, Tabular and Text Classifiers,\\and When a Cheap Scan Can Be Trusted}
+\author{\IEEEauthorblockN{Anonymous Authors}\IEEEauthorblockA{Submission under double-blind review}}
+\maketitle
+
+\begin{abstract}
+Robustness evaluations of machine-learning classifiers are expensive, modality-specific and hard to
+compare, while the cheap scans that fit a continuous-integration (CI) pipeline are rarely checked
+against strong evaluations. We present ARENA, an open evaluation framework that wraps image, tabular
+and text classifiers behind one interface, attacks them with four threat families (evasion, common
+corruption, real distribution shift and poisoning) under domain constraints, and scores every finding
+with a transparent 0--10 severity score reported per threat family. We make three empirical
+contributions. First, a cross-modality benchmark on public data with published checkpoints
+(RobustBench, TextAttack) and CPU-trained models. Second, we cast budgeted red-teaming as a bandit
+problem and compare mean- and max-seeking strategies on identical replayed rewards. Third, we measure
+the fidelity of budgeted scans: how well a scan at 1--25\% of a reference budget (AutoAttack,
+TextAttack, exhaustive constrained sweeps) ranks a zoo of models. Eight hypotheses were pre-registered
+with fixed statistics and decision rules; we report every verdict, including rejections, with
+hierarchical-bootstrap confidence intervals and Holm correction. Numbers in this version come from the
+\paperrun.
+\end{abstract}
+
+\section{Introduction}
+Clean test accuracy says little about how a classifier behaves under small adversarial perturbations
+\cite{goodfellow2015fgsm,madry2018pgd}, common corruptions \cite{hendrycks2019corruptions}, natural
+distribution shift \cite{recht2018cifar101} or poisoned training data \cite{gu2017badnets}. Libraries
+such as ART \cite{nicolae2018art} and TextAttack \cite{morris2020textattack} make individual attacks
+easy to run and RobustBench \cite{croce2021robustbench} standardises image evaluation, but three gaps
+remain. (i) Studies use different models, splits, budgets and metrics, so results are rarely
+comparable across modalities. (ii) The strong evaluations the literature recommends
+\cite{carlini2019evaluating,croce2020autoattack,tramer2020adaptive} are too slow for a CI pipeline,
+and nobody measures how much a cheap scan loses. (iii) Defences are often reported without
+adaptive re-attack \cite{athalye2018obfuscated} or checks that they stop their own threat.
+
+ARENA addresses these with one target interface, a constraint-aware threat portfolio, per-family
+severity, and a pre-registered statistical protocol. Our contributions are:
+\begin{itemize}
+\item \textbf{A cross-modality threat model and benchmark} (Sec.~\ref{sec:threat},~\ref{sec:setup}):
+the same interface, constraint handling and severity score for image, tabular and text classifiers on
+public data, including published checkpoints whose clean accuracy we reproduce
+(Table~\ref{tab:clean}).
+\item \textbf{Red-teaming as a bandit problem} (Sec.~\ref{sec:bandit}): mean-seeking (UCB1) and
+max-seeking (UCB-max, Threshold Ascent \cite{streeter2006thresholdascent}, successive halving)
+strategies compared on identical replayed rewards (H6, H7).
+\item \textbf{Scan fidelity} (Sec.~\ref{sec:fidelity}): Kendall~$\tau$ between budgeted scans and
+reference evaluations across a model zoo, with CI-gate false-pass and false-fail rates (H8).
+\item \textbf{Defence transfer under adaptive evaluation} (H3, H4): BPDA+EOT re-attack and a
+diagonal control that invalidates a ``no transfer'' claim when a defence fails its own threat.
+\end{itemize}
+
+\section{Related Work}
+\textbf{Attacks and evaluation.} FGSM \cite{goodfellow2015fgsm} and PGD \cite{madry2018pgd} are the
+white-box baselines; Square \cite{andriushchenko2020square} and HopSkipJump \cite{chen2020hsj} cover
+score- and decision-based access; AutoAttack \cite{croce2020autoattack} is the standard image
+reference, and RobustBench \cite{croce2021robustbench} its leaderboard. Obfuscated gradients
+\cite{athalye2018obfuscated} and adaptive attacks \cite{tramer2020adaptive,carlini2019evaluating}
+motivate our BPDA+EOT re-attack. Tree ensembles need dedicated attacks \cite{kantchelian2016trees}.
+For text, TextFooler \cite{jin2020textfooler}, BAE \cite{garg2020bae} and DeepWordBug
+\cite{gao2018deepwordbug} are implemented in TextAttack \cite{morris2020textattack}.
+\textbf{Defences.} Adversarial training \cite{madry2018pgd,wong2020fast}, randomized smoothing
+\cite{cohen2019smoothing} and spectral signatures \cite{tran2018spectral}; the robustness--accuracy
+trade-off \cite{tsipras2019odds}.
+\textbf{Bandits.} UCB1 \cite{auer2002ucb} optimises the mean; the max $k$-armed bandit
+\cite{cicirello2005maxk,streeter2006thresholdascent} optimises the maximum payoff; successive halving
+\cite{karnin2013sh,jamieson2016sh} allocates budget to promising arms.
+\textbf{Tools.} ART \cite{nicolae2018art}, Giskard \cite{giskard} and Counterfit \cite{counterfit} are
+compared in Sec.~\ref{sec:tools}.
+
+\section{Threat Model}\label{sec:threat}
+The defender owns a trained classifier and wants to know its worst plausible failure before release.
+We consider four attacker families with different access. \emph{Evasion}: test-time input
+manipulation with white-box gradients or black-box scores/labels, bounded by $\varepsilon$ (images:
+$L_\infty$ in $[0,1]$ pixels, at most $8/255$ for the reference; tabular: $L_\infty$ in units of each
+feature's training standard deviation $\sigma$; text: fraction of words changed). \emph{Corruption}:
+no attacker, natural noise. \emph{Shift}: no attacker, real shifted data (CIFAR-10.1
+\cite{recht2018cifar101}, IMDb$\leftrightarrow$SST-2, chronological splits). \emph{Poisoning}: the
+attacker inserts a fraction of training rows (label flips, backdoor triggers \cite{gu2017badnets}).
+Tabular attacks must produce valid rows: immutable attributes unchanged, integers integral, one-hot
+groups valid, values inside the training range (widened to contain the original row).
+Under this model, switching a one-hot category costs at least $2\sigma$, so categorical switches are
+illegal at every tabular budget we use.
+
+\section{ARENA Design}\label{sec:design}
+Every model is a \emph{Target} with class probabilities, optional gradients, constraints and a query
+counter. A \emph{finding} records attack, $\varepsilon$, clean and attacked metric, queries and
+constraint validity. \textbf{Severity.} $S = 10\,(0.7\,I + 0.3\,E)$ where $I$ is the relative drop of
+the primary metric (macro-F1 on imbalanced data, backdoor attack success rate for backdoors) and
+$E$ the mean of attacker knowledge, cost and visibility scores; $S=0$ when $I=0$. Severity is reported
+per threat family and with poisoning excluded, because training-time access is a different threat
+model and saturates (Fig.~\ref{fig:heatmap}). \textbf{Defences} are composable and retrained on the
+baseline schedule; defences that transform the input are re-attacked with BPDA+EOT
+\cite{athalye2018obfuscated}. \textbf{Outputs}: JSON, HTML, PDF and SARIF reports and a CI exit code.
+
+\section{Red-Teaming as a Bandit Problem}\label{sec:bandit}
+An arm is an (attack, $\varepsilon$) pair; a pull attacks a batch of 32 initially-correct samples and
+returns its severity. The quantity of interest is the worst arm. UCB1 \cite{auer2002ucb} averages
+rewards and recommends the best mean; max-seeking strategies track the largest reward. We compare
+round-robin (the fixed suite), random, UCB1, UCB-max, Threshold Ascent
+\cite{streeter2006thresholdascent} and successive halving ranked by the maximum. To give every
+strategy identical rewards we \emph{replay}: each arm is run once on the whole pool (this sweep is also
+the exhaustive reference), and a pull draws a batch of recorded per-sample outcomes. The metric is the
+number of queries until the recommended arm's true severity reaches and holds 95\% of the exhaustive
+worst case, censored at the budget (five round-robin sweeps). Because ground truth is a pool-level
+mean, a max-of-batches estimate is biased upward for noisy arms; we stated this before running H7.
+
+\section{Scan Fidelity}\label{sec:fidelity}
+For each model in a zoo of published checkpoints, CPU-trained models across seeds and defended
+variants, a \emph{reference} evaluation runs strong attacks (AutoAttack for images, TextAttack recipes
+at full budget for text, an exhaustive constrained sweep for tabular, plus corruption and real shift).
+A \emph{scan} replays a strategy over the cheap arm set with a budget of 1, 5, 10 or 25\% of that
+model's reference queries, using the same $\varepsilon$ caps. We report Kendall $\tau$-b
+\cite{kendall1938tau} between scan and reference severities with a bootstrap CI over models, top-1
+family agreement, recall of the worst finding, and CI-gate false-pass/false-fail rates at the
+\emph{high} band.
+
+\section{Experimental Setup}\label{sec:setup}
+\textbf{Data.} Adult \cite{kohavi1996adult}, credit-card fraud \cite{dalpozzolo2015fraud} and Bank
+Marketing \cite{moro2014bank} (tabular); Fashion-MNIST \cite{xiao2017fashion}, CIFAR-10 with
+CIFAR-10.1 \cite{recht2018cifar101} and GTSRB \cite{stallkamp2012gtsrb} (image); IMDb
+\cite{maas2011imdb}, SST-2 \cite{socher2013sst} and AG News \cite{zhang2015agnews} (text).
+Splits are fixed; seeds vary training and attack randomness.
+\textbf{Models.} Logistic regression, XGBoost, random forest and an MLP (tabular); CPU-trained
+ResNet-18 and three RobustBench CIFAR-10 checkpoints \cite{croce2021robustbench,wong2020fast,sehwag2022proxy}
+(image); TF-IDF+LR and five TextAttack BERT/DistilBERT checkpoints \cite{morris2020textattack} (text).
+Table~\ref{tab:clean} compares clean accuracy with the published figures.
+\textbf{Statistics.} Pre-registered effect statistics and thresholds (H1--H8); hierarchical bootstrap
+over runs then samples \cite{saravanan2020hierarchical}; ACCEPT/REJECT only when the 95\% CI excludes
+the threshold; INSUFFICIENT DATA with fewer than three seeds; Holm correction \cite{holm1979} across
+all hypotheses; paired one-sided Wilcoxon tests \cite{wilcoxon1945} for H7.
+\textbf{Protocol.} The numbers in this version come from the \paperrun{} (\paperrundir).
+
+\begin{table}[t]\centering\caption{Clean accuracy vs.\ published figures (gap reported, not hidden).}\label{tab:clean}
+\inputtable{clean_vs_published_all}
+\end{table}
+
+\section{Results}\label{sec:results}
+\begin{table*}[t]\centering\caption{Pre-registered hypotheses: raw and Holm-adjusted verdicts, effects with 95\% CIs.}\label{tab:hyp}
+\inputwidetable{hypotheses}
+\end{table*}
+
+\begin{figure}[t]\centering\inputfig{severity_heatmap}{\linewidth}
+\caption{Worst-case severity per threat family and model. Poisoning saturates; the test-time view separates models.}\label{fig:heatmap}\end{figure}
+
+\IfFileExists{results_text.tex}{\input{results_text.tex}}{\todo{pending: results prose, written from the run in results\_text.tex}}
+
+\begin{figure}[t]\centering\inputfig{anytime}{\linewidth}
+\caption{Fraction of the worst case found vs.\ fraction of the query budget, per strategy (mean over targets and seeds).}\label{fig:anytime}\end{figure}
+
+\begin{table}[t]\centering\caption{Bandit strategies: median queries to 95\% (fraction of budget), censoring, AUC, pooled reduction and win rate.}\label{tab:bandit}
+\inputtable{bandit_strategies}
+\end{table}
+
+\begin{figure}[t]\centering\inputfig{fidelity_tau}{\linewidth}
+\caption{Scan fidelity: Kendall $\tau$ between scan and reference severities vs.\ scan budget (95\% bootstrap CIs over models).}\label{fig:fidelity}\end{figure}
+
+\begin{table}[t]\centering\caption{CI-gate errors of budgeted scans at the \emph{high} band.}\label{tab:gate}
+\inputtable{gate_errors}
+\end{table}
+
+\begin{figure}[t]\centering\inputfig{pareto}{\linewidth}
+\caption{Defence search: robust vs.\ clean accuracy (colour: latency).}\label{fig:pareto}\end{figure}
+
+\begin{figure}[t]\centering\inputfig{selfplay}{\linewidth}
+\caption{Self-play: severity per round under standard and adaptive (BPDA/EOT) attack.}\label{fig:selfplay}\end{figure}
+
+\begin{figure}[t]\centering\inputfig{poisoning_resistance}{\linewidth}
+\caption{Poisoning resistance: minimum backdoor rate reaching 50\% attack success (grey: not reached).}\label{fig:poison}\end{figure}
+
+\section{Ablations}\label{sec:ablations}
+\begin{table}[t]\centering\caption{Ablations: bandit arms with/without $\varepsilon$, pull batch size, adversarial-training method.}\label{tab:abl}
+\inputtable{ablation_eps_dimension}\\[2pt]\inputtable{ablation_batch_size}\\[2pt]\inputtable{ablation_at_method}
+\end{table}
+\IfFileExists{ablation_text.tex}{\input{ablation_text.tex}}{\todo{pending: ablation prose}}
+
+\section{Tool Comparison}\label{sec:tools}
+\begin{table*}[t]\centering\caption{ARENA vs.\ ART defaults, Giskard and Counterfit on the same models (``not run: reason'' where a tool could not run).}\label{tab:tools}
+\inputwidetable{tool_comparison}
+\end{table*}
+\IfFileExists{tools_text.tex}{\input{tools_text.tex}}{\todo{pending: tool comparison prose}}
+
+\section{Threats to Validity}
+\textbf{Internal.} Replayed bandit rewards fix each stochastic attack's randomness to one realisation
+per sample and split query costs evenly across samples. The H6 statistic (ratio of means) was adopted
+after a one-seed pilot in which the earlier mean of per-run ratios was dominated by one run; both are
+reported (H6 secondary statistics). TensorFlow conflicts with our pinned stack, so the Universal
+Sentence Encoder in TextFooler and BAE is replaced by TextAttack's SBERT encoder
+\cite{reimers2019sbert} with the same thresholds. \textbf{Construct.} ``Equal visibility'' across
+modalities is an operational choice of budgets; the severity weights are a design choice whose effect
+on rankings we report (weight sensitivity, Kendall $\tau$ and top-3 overlap). \textbf{External.}
+CPU-trained image models are under-trained relative to published figures; the gap is reported.
+\textbf{Conclusion.} Eight hypotheses are tested; we report raw and Holm-adjusted decisions.
+
+\section{Limitations and Ethics}
+ARENA implements only published attacks, runs offline on public data, and evaluates models we load or
+train ourselves. Severity is a transparent ranking aid, not a calibrated measure of harm; a user study
+kit (Appendix) is provided to validate it against human judgement, and no participant data are
+reported here. Poisoning is measured on retrainable models only; published checkpoints are frozen.
+
+\section{Conclusion}
+\IfFileExists{conclusion_text.tex}{\input{conclusion_text.tex}}{\todo{pending: conclusion written from the results}}
+
+\appendix
+\section*{Artifact Appendix}
+\textbf{Code and data.} The repository contains the framework, configurations and tests; datasets and
+checkpoints are public and downloaded on first use. \textbf{Reproduce.} \texttt{pip install -e
+".[text,notebook,robustbench,textattack]" -c constraints.txt}; \texttt{arena reproduce --paper --fast
+--resume} (CPU, exploratory) or \texttt{notebooks/full\_run\_gpu.ipynb} (GPU, confirmatory);
+\texttt{arena ablate <name>}; \texttt{python scripts/baseline\_tools.py}; \texttt{arena paper-assets}.
+Every result is keyed by a configuration hash and stored with the exact library versions; hardware,
+runtimes and versions are in \texttt{outputs/paper\_v2/artifact.json}. \textbf{User study.}
+\texttt{scripts/user\_study\_build.py} and \texttt{scripts/user\_study\_analyse.py} build and analyse a
+ranking study of 20 findings; the analysis refuses synthetic input unless run with \texttt{--demo}.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\end{document}

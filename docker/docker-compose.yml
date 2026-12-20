@@ -7,4 +7,4 @@ services:
       - "8501:8501"
     volumes:
       - ../outputs:/app/outputs
-    command: ["streamlit", "run", "arena/dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
+    entrypoint: ["streamlit", "run", "arena/dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
