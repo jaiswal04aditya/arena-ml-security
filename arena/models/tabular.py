@@ -47,6 +47,29 @@ def fgsm_rs_batch(model: Any, criterion: Any, bx: Any, by: Any, eps: Any, lo: An
     return torch.clamp(bx + delta, lo, hi).detach()
 
 
+def pgd_batch(model: Any, criterion: Any, bx: Any, by: Any, eps: Any, lo: Any, hi: Any, steps: int = 7) -> Any:
+    """Multi-step PGD adversarial training batch (Madry et al., 2018): random start, `steps` signed
+    gradient steps of 2.5 * eps / steps, projected to the eps ball and the box. Phase H3 ablation."""
+    import torch
+
+    eps, lo, hi = (torch.as_tensor(v, dtype=bx.dtype, device=bx.device) for v in (eps, lo, hi))
+    alpha = 2.5 * eps / steps
+    was_training = model.training
+    delta = (torch.rand_like(bx) * 2 - 1) * eps
+    for _ in range(steps):
+        delta.requires_grad_(True)
+        loss = criterion(model(torch.clamp(bx + delta, lo, hi)), by)
+        (grad,) = torch.autograd.grad(loss, delta)
+        delta = torch.max(torch.min(delta.detach() + alpha * grad.sign(), eps), -eps)
+    model.train(was_training)
+    return torch.clamp(bx + delta, lo, hi).detach()
+
+
+def adv_batch(method: str) -> Any:
+    """In-loop adversarial example generator by name: fgsm_rs (default) or pgd."""
+    return pgd_batch if method == "pgd" else fgsm_rs_batch
+
+
 def train_tabular_model(
     dataset: DatasetBundle,
     config: ModelConfig,
@@ -223,7 +246,7 @@ def train_tabular_model(
                 if adv_eps > 0:
                     # shortcut: relaxed (box-only) constraints inside the training loop; attacks at
                     # evaluation time use the full integer/one-hot/immutable projection.
-                    bx = fgsm_rs_batch(model, criterion, bx, by, eps_vec, lo, hi)
+                    bx = adv_batch(str(config.params.get("adv_method", "fgsm_rs")))(model, criterion, bx, by, eps_vec, lo, hi)
                 opt.zero_grad()
                 loss = criterion(model(bx), by)
                 loss.backward()

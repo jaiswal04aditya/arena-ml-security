@@ -371,6 +371,7 @@ def cmd_reproduce(
     seeds: list[int] = typer.Option([0, 1, 2, 3, 4], "--seed", help="Run seeds (repeat the flag)."),
     only: list[str] = typer.Option([], "--only", help="Filter: modality=image, dataset=adult, model=mlp, or a bare dataset name (repeatable; same key OR-ed, different keys AND-ed)."),
     resume: bool = typer.Option(False, "--resume", help="Skip units already finished in --out (an interrupt loses at most one unit)."),
+    export_only: bool = typer.Option(False, "--export-only", help="Only rebuild tables/figures/hypotheses from all units in --out."),
 ) -> None:
     """Reproduce the paper: real-data baselines, threat matrix, H1-H6 with hierarchical-bootstrap CIs.
 
@@ -380,10 +381,48 @@ def cmd_reproduce(
     """
     _print_banner()
     from arena.core.config import detect_device
+    from arena.experiments import export_only as _export_only
     from arena.experiments import run_paper
+
+    if export_only:
+        _export_only(out_dir, mode="fast" if fast else "full")
+        return
 
     run_paper(mode="fast" if fast else "full", out_dir=out_dir, seeds=list(seeds), only=list(only) or None,
               resume=resume, device=detect_device("auto"))
+
+
+@app.command("ablate")
+def cmd_ablate(
+    name: str = typer.Argument(..., help="eps_dimension | selfplay_rounds | at_method | batch_size | severity_weights"),
+    out_dir: Path = typer.Option(Path("outputs/paper_v2/ablations"), "--out", help="Output directory."),
+    config_dir: Path = typer.Option(Path("configs/ablations"), "--configs", help="Directory of <name>.yaml configs."),
+) -> None:
+    """Run one Phase H ablation from configs/ablations/<name>.yaml; writes <out>/<name>.csv and .tex.
+
+    eps_dimension, batch_size and severity_weights reuse the stored results of the config's source_run
+    (run `arena reproduce --paper` first); selfplay_rounds and at_method train models.
+    """
+    _print_banner()
+    from arena.ablations import run_ablation
+
+    df = run_ablation(name, out_dir=out_dir, config_dir=config_dir)
+    console.print(df.to_string(index=False))
+
+
+@app.command("paper-assets")
+def cmd_paper_assets(
+    run: Path = typer.Option(Path("outputs/paper_v2/fast"), "--run", help="Run directory written by `arena reproduce`."),
+    out_dir: Path = typer.Option(Path("outputs/paper_v2"), "--out", help="Where figures/, tables/ and paper_run.tex go."),
+    fast: bool = typer.Option(True, "--fast/--full", help="Which protocol the run used (named in the paper)."),
+    skip_arena_runs: bool = typer.Option(False, "--skip-arena-runs", help="Skip the Pareto/self-play runs (they train models)."),
+) -> None:
+    """Build every paper figure (PDF+PNG) and table (LaTeX+CSV) from stored results; nothing typed by hand."""
+    _print_banner()
+    from arena.paper_assets import build
+
+    build(run, out_dir, mode="fast" if fast else "full", with_arena_runs=not skip_arena_runs)
+    console.print(f"assets written to {out_dir}/figures and {out_dir}/tables")
 
 
 @app.command("show-results")

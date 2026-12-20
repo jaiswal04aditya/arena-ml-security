@@ -242,8 +242,9 @@ class AdversarialTrainingDefence(Defence):
     name = "adversarial_training"
     category = "evasion"
 
-    def __init__(self, epsilon: float = 0.12) -> None:
+    def __init__(self, epsilon: float = 0.12, method: str = "fgsm_rs") -> None:
         self.epsilon = epsilon
+        self.method = method  # "fgsm_rs" (Wong et al. 2020, default) or "pgd" (Madry et al. 2018, H3 ablation)
 
     def apply(
         self, target: Target, dataset: DatasetBundle, *, seed: int = 42, device: str = "cpu",
@@ -288,11 +289,11 @@ class AdversarialTrainingDefence(Defence):
 
         if target.metadata.get("family") == "pytorch":
             # Genuine in-loop adversarial training (FGSM-RS, Wong et al. 2020) on the baseline schedule.
-            cfg = _infer_cfg(target, params={"adv_eps": self.epsilon})
+            cfg = _infer_cfg(target, params={"adv_eps": self.epsilon, "adv_method": self.method})
             new_t = train_model(dataset, cfg, seed=seed, device=device, X_override=X_train_override,
                                 y_override=y_train_override)
             new_t.metadata["defence"] = self.name
-            new_t.metadata["adv_training"] = "fgsm_rs_in_loop"
+            new_t.metadata["adv_training"] = f"{self.method}_in_loop"
             return new_t
         # Non-differentiable learners (trees, sklearn): adversarial data augmentation with
         # examples crafted against the baseline (weaker; recorded in metadata).

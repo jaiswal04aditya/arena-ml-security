@@ -131,7 +131,7 @@ def train_image_model(
     import torch.nn as nn
     from torch.utils.data import DataLoader, TensorDataset
 
-    from arena.models.tabular import fgsm_rs_batch
+    from arena.models.tabular import adv_batch
 
     torch.manual_seed(seed)
     in_ch, h, _w = X_train.shape[1:]
@@ -149,7 +149,7 @@ def train_image_model(
         for bx, by in loader:
             bx, by = bx.to(device), by.to(device)
             if adv_eps > 0:
-                bx = fgsm_rs_batch(model, criterion, bx, by, adv_eps, 0.0, 1.0)
+                bx = adv_batch(str(config.params.get("adv_method", "fgsm_rs")))(model, criterion, bx, by, adv_eps, 0.0, 1.0)
             opt.zero_grad()
             loss = criterion(model(bx), by)
             loss.backward()
