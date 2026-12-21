@@ -74,6 +74,11 @@ DECISIONS (laptop fast run, exploratory)
   checkpoints and the CIFAR-10/GTSRB ResNet-18s; and no adaptive seed extension
   (`--no-adaptive-seeds`). The full protocol (5 seeds everywhere, adaptive extension) is the GPU
   notebook and is the confirmatory run.
+* HopSkipJump is skipped for randomised targets (EOT/smoothing): its decision-boundary search needs
+  a deterministic oracle and stalled for hours on one unit.
+* The RobustBench "Standard" WRN-28-10 costs ~7x a ResNet-18 forward pass on this CPU (85 vs 13
+  ms/image, 2 threads), about 20 h of units, so the laptop queue runs it last, after an interim
+  export; the order changes wall-clock time only, never a unit's result.
 
 KNOWN LIMITATIONS (printed with the results): text attacks are lexicon-based TextFooler/
 DeepWordBug variants with TF-IDF similarity unless TextAttack is installed (see the `text_attack_impl`
