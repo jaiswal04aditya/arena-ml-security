@@ -348,11 +348,13 @@ class SklearnTarget(Target):
         diff = probs - onehot  # dL/dz
 
         coef = np.asarray(clf.coef_, dtype=np.float64)
-        if self.num_classes == 2 and coef.shape[0] == 1:
-            # Binary logistic: z = w.x + b, dL/dx = (p1 - y1) * w
-            grad_scaled = diff[:, 1:2] * coef
+        # coef rows follow clf.classes_, which can miss classes absent from a tiny training set.
+        cls = np.asarray(getattr(clf, "classes_", np.arange(coef.shape[0])), dtype=int)
+        if coef.shape[0] == 1:
+            # Binary logistic: z = w.x + b, dL/dx = (p_pos - y_pos) * w
+            grad_scaled = diff[:, cls[-1:]] * coef
         else:
-            grad_scaled = diff @ coef
+            grad_scaled = diff[:, cls] @ coef
 
         if scaler is not None and hasattr(scaler, "scale_") and scaler.scale_ is not None:
             scale = np.where(np.abs(scaler.scale_) < 1e-12, 1.0, scaler.scale_)

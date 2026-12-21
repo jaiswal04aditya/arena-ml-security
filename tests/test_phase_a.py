@@ -129,3 +129,19 @@ def test_unit_key_is_a_valid_windows_filename(tmp_path):
     store = UnitStore(tmp_path)
     store.save(key, {"ok": 1})
     assert store.done(key) and store.load(key) == {"ok": 1}
+
+
+def test_sklearn_gradient_handles_classes_missing_from_training():
+    from sklearn.linear_model import LogisticRegression
+
+    from arena.core.target import Modality, SklearnTarget
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(40, 5))
+    y = np.repeat([0, 2, 5, 9], 10)  # 4 of 10 classes present
+    t = SklearnTarget(LogisticRegression(max_iter=300).fit(X, y), modality=Modality.TABULAR, num_classes=10)
+    g = t.gradient(X[:6], y[:6])
+    assert g.shape == (6, 5) and np.isfinite(g).all()
+    # The loss falls along -gradient for the true class.
+    p0 = t.raw_model.predict_proba(X[:1])[0, 0]
+    p1 = t.raw_model.predict_proba(X[:1] - 0.05 * g[:1])[0, 0]
+    assert p1 > p0
