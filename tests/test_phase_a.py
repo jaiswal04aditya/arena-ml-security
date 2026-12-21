@@ -119,3 +119,13 @@ def test_run_paper_every_seed_complete_and_resumable(tmp_path, monkeypatch) -> N
     ex.run_paper(out_dir=tmp_path, seeds=seeds, source="synthetic", specs=[spec], resume=True)
     assert calls == [(2, "atk:pgd")]
     assert pd.read_csv(tmp_path / "findings.csv").to_csv(index=False) == before
+
+
+def test_unit_key_is_a_valid_windows_filename(tmp_path):
+    from arena.experiments import UnitStore
+    spec = {"modality": "image", "dataset": "cifar10", "model": "zoo:rb_standard"}
+    key = UnitStore.key(spec, "fast", 0, "atk:pgd")
+    assert ":" not in key and key.startswith("cifar10__zoo-rb_standard__s0__atk-pgd__")
+    store = UnitStore(tmp_path)
+    store.save(key, {"ok": 1})
+    assert store.done(key) and store.load(key) == {"ok": 1}

@@ -280,7 +280,8 @@ class UnitStore:
         if block.split(":")[0] in BLOCK_VERSION:
             cfg["block_version"] = BLOCK_VERSION[block.split(":")[0]]
         h = compute_config_hash(cfg)[:10]
-        return f"{spec['dataset']}__{spec['model']}__s{seed}__{block.replace(':', '-')}__{h}"
+        # ':' is illegal in Windows file names (zoo:... models, atk:... blocks).
+        return f"{spec['dataset']}__{spec['model']}__s{seed}__{block}__{h}".replace(":", "-")
 
     def path(self, key: str) -> Path:
         return self.dir / f"{key}.json"
