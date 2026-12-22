@@ -1,5 +1,8 @@
 # ARENA — Automated Red/Blue Evaluation Arena for ML Models
 
+[![ARENA ML Security CI](https://github.com/jaiswal04aditya/arena-ml-security/actions/workflows/arena-ci.yml/badge.svg)](https://github.com/jaiswal04aditya/arena-ml-security/actions/workflows/arena-ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 *"pytest for ML security."* Point ARENA at a classifier. It attacks the model with a
 budget-limited, self-selecting set of published attacks and searches for the best combination
 of defences. Every finding gets a 0–10 ML-Severity score and an OWASP ML Top 10 tag, and the
@@ -7,7 +10,7 @@ results come out as a CI gate, a report (JSON, SARIF, HTML, PDF) and a live dash
 
 **Research question.** Which common attacks hurt image, tabular and text classifiers most?
 Which defences actually help? Can a budget-aware search find the worst case faster than a
-fixed attack suite?
+fixed attack suite? Does a cheap scan rank models like a full evaluation?
 
 > **Responsible use.** ARENA implements only attacks already published in the literature. It is
 > meant for offline, defensive evaluation of models you own or are authorised to test, on public
@@ -16,6 +19,8 @@ fixed attack suite?
 ---
 
 ## Contents
+- [Results so far](#results-so-far)
+- [Scope](#scope-what-can-it-evaluate)
 - [Install](#install)
 - [Quickstart](#quickstart)
 - [Reproduce the paper](#reproduce-the-paper)
@@ -26,6 +31,27 @@ fixed attack suite?
 - [Known limitations](#known-limitations)
 - [Testing](#testing)
 - [Citation](#citation)
+
+## Results so far
+
+These come from the **exploratory fast run** on a laptop CPU. The confirmatory full run on a GPU has not been done yet, so
+treat them as preliminary. Hypotheses and thresholds were set before the runs that test them, with one disclosed exception:
+the statistic for H6 was changed after a pilot run (see [PAPER.md](PAPER.md)).
+
+| | Claim tested | Effect [95% CI] | Needed | Verdict (Holm) |
+|---|---|---|---|---|
+| H1 | Text models have the highest evasion severity | 2.563 [0.966, 4.010] | > 0.0 | **ACCEPT** |
+| H2 | Adversarial training costs more clean accuracy on images than on tabular MLPs | 0.122 [−0.001, 0.336] | > 0.0 | INCONCLUSIVE |
+| H3 | Input preprocessing loses most of its benefit under adaptive attack (benefit retained) | 0.851 [0.662, 0.921] | < 0.5 | REJECT |
+| H4 | Evasion defences do not protect against poisoning, and vice versa | 0.135 [0.002, 0.327] | < 0.2 | INCONCLUSIVE |
+| H5a | Boosted trees resist small-budget attacks better than an MLP | −0.049 [−0.085, −0.017] | > 0.0 | REJECT |
+| H5b | Boosted trees fall to constraint-aware attacks | 0.185 [0.147, 0.229] | > 0.5 | REJECT |
+| H6 | UCB needs at least 40% fewer queries than a fixed suite | −0.084 [−0.554, 0.120] | > 0.4 | REJECT |
+| H7 | A max-bandit needs fewer queries than UCB | −0.026 [−0.377, 0.330] | > 0 and Holm p < 0.05 | REJECT |
+| H8 | A scan at 10% of the budget ranks models like the reference (Kendall τ) | 0.598 [0.429, 0.772] | > 0.7 (CI lower bound) | INCONCLUSIVE |
+
+Most predictions were not supported, and they are reported as such. H1 compares full TextAttack recipes with a small-budget
+image attack, and H2 and H3 are each driven by one dataset. The paper source in [paper/](paper/) discusses these limits.
 
 ## Scope: what can it evaluate?
 
@@ -53,9 +79,23 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -e ".[text,dev,notebook,dashboard]"
 ```
 
-On Linux, macOS or WSL2, use `.venv/bin/python` instead. Optional extras: `onnx`, `tracking`
-(MLflow), `weasyprint` (HTML-to-PDF via GTK; ReportLab is the default PDF backend) and
-`attacks` (Foolbox).
+Then activate the environment, so that the `arena` command is found:
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+If PowerShell blocks the script, skip activation and type `.venv\Scripts\arena` instead of `arena`. On Linux, macOS or WSL2,
+use `.venv/bin/python` and `source .venv/bin/activate`.
+
+Optional extras: `onnx`, `tracking` (MLflow), `weasyprint` (HTML-to-PDF via GTK; ReportLab is the default PDF backend) and
+`attacks` (Foolbox). The paper's pretrained models and text attacks need two more, installed under the shared pins:
+
+```powershell
+.venv\Scripts\python -m pip install -e ".[robustbench,textattack]" -c constraints.txt
+```
+
+Without an optional extra ARENA still runs, and reports the parts that need it as skipped.
 
 Or use Docker:
 
@@ -81,30 +121,38 @@ can't be downloaded raises an error: ARENA never silently substitutes synthetic 
 ## Reproduce the paper
 
 ```powershell
-arena reproduce --paper --fast          # CPU-hours scale, 3 seeds, 100 attacked samples
-arena reproduce --paper --full          # paper protocol, up to 1000 attacked samples
-arena reproduce --paper --only adult --seed 0   # one dataset, one seed (smoke run)
+arena reproduce --paper --fast --resume --out outputs/paper_v2/fast    # laptop CPU; can take days
+arena paper-assets --run outputs/paper_v2/fast --out outputs/paper_v2  # figures, tables, LaTeX macros
 ```
 
-Outputs go to `outputs/paper/`:
+Results are saved unit by unit, so `--resume` continues after an interruption. For a quick trial, add
+`--only dataset=adult --only model=logreg --seed 0`. Run one ablation with `arena ablate <name>` (see `arena ablate --help`).
+
+**Full run on a GPU.** Open [notebooks/full_run_gpu.ipynb](notebooks/full_run_gpu.ipynb) in
+[Colab](https://colab.research.google.com/github/jaiswal04aditya/arena-ml-security/blob/main/notebooks/full_run_gpu.ipynb)
+or Kaggle. It creates its own Python 3.11 environment, saves to persistent storage and resumes after a disconnect.
+
+Results are not stored in this repository. A run writes these files to its `--out` folder:
 
 | File | Contents |
 |---|---|
-| `RESULTS.md` | Human-readable summary: baselines, H1–H6 verdicts with CIs, skipped runs |
+| `RESULTS.md` | Human-readable summary: baselines, H1–H8 verdicts with CIs, skipped runs |
+| `hypotheses.json` | Verdicts, effects, CIs, raw and Holm-adjusted p-values, decision rules |
 | `results_summary.csv` / `.tex` | Clean metric ± std, gap to published accuracy, worst-case severity |
 | `findings.csv` | Every (model, threat, ε, seed) finding with severity components |
-| `runs.csv` | One row per trained model (data source, sizes, timings, H4 impacts) |
-| `bandit_benchmark.csv` | UCB vs round-robin queries-to-95% per target and seed |
-| `hypotheses.json` | Verdicts, effects, CIs, decision rule, limitations, library versions |
-| `arena_analysis.ipynb` | Analysis notebook (heatmap, severity by family, bandit table) |
+| `runs.csv` | One row per trained model (data source, sizes, timings) |
+| `tables/`, `figures/` | Per-family severity, bandit strategies, scan fidelity, gate errors, poisoning resistance |
+| `units/` | One JSON file per finished unit; `--resume` and `--export-only` read these |
+| `arena_analysis.ipynb` | Analysis notebook (needs the `notebook` extra) |
 | `paper_results.db`, `parquet/` | SQLite + Parquet store, every row keyed by config hash |
 
-**Protocol.** Train/test splits are fixed (`split_seed=0`). The run seeds (0, 1, 2) vary model
+**Protocol.** Train/test splits are fixed (`split_seed=0`). The run seeds vary model
 initialisation, data order and attack randomness. Preprocessing is fit on the training split
 only. Attacks target initially-correct test samples. For the hypotheses, a pre-registered
 decision rule is applied to 95% confidence intervals from a hierarchical bootstrap (resample
 runs, then the attacked samples within each run): ACCEPT or REJECT only when the CI clears the
-threshold, otherwise INCONCLUSIVE. See [PAPER.md](PAPER.md) for how each hypothesis is turned into
+threshold, otherwise INCONCLUSIVE. H7 and H8 have their own registered rules, and Holm–Bonferroni corrects across all
+hypotheses. See [PAPER.md](PAPER.md) for how each hypothesis is turned into
 a measurable effect.
 
 ## CI scanning
@@ -116,7 +164,10 @@ arena scan --model outputs/ci_demo/weak_model.pkl --data outputs/ci_demo/demo_da
 
 `arena scan` exits non-zero if any finding is in the `--fail-on` band or above
 (`none|low|medium|high|critical`). It writes JSON, SARIF (for GitHub code scanning), HTML and
-PDF. `.github/workflows/arena-ci.yml` runs lint, the tests and a fast scan on every push.
+PDF. `.github/workflows/arena-ci.yml` runs lint, the tests and a fast scan on every push to `main`.
+
+A passing scan is not proof of safety. In the exploratory run, a scan at 10% of the reference budget passed most of the
+models that the full evaluation rated high severity.
 
 ## How it works
 
@@ -132,7 +183,8 @@ Target adapter ──► Red team (UCB bandit over attack × ε arms) ──► 
   XGBoost, PyTorch, ONNX and Hugging Face.
 - **Red team.** Each (attack, ε) pair is an arm. UCB1 spends a query budget on small-batch pulls.
   The benchmark measures the queries needed before the recommended arm's true severity reaches,
-  and stays at, ≥95% of the worst case found by exhaustive search.
+  and stays at, ≥95% of the worst case found by exhaustive search. Max-seeking bandits (UCB-max, threshold ascent,
+  successive halving) are compared with UCB1 and round-robin on the same replayed rewards.
 - **Blue team.** Defences are composable: adversarial training (FGSM-RS inside the training loop
   for PyTorch models), augmentation, randomized smoothing, input preprocessing (a deliberately
   weak control), robust trees, loss-based poison filtering and spectral signatures. An
@@ -141,7 +193,7 @@ Target adapter ──► Red team (UCB bandit over attack × ε arms) ──► 
   knowledge, cost, visibility). `I` is the clipped relative drop in the task metric (macro-F1 on
   imbalanced data); for backdoors it is the attack success rate. `S = 0` when `I = 0`. Bands:
   low < 4, medium < 7, high < 9, critical ≥ 9. The component values are always shown next to
-  the score, and a sensitivity analysis varies the weights by ±0.1 and reports Kendall τ.
+  the score, and a sensitivity analysis varies the weights by ±0.1 and ±0.2 and reports Kendall τ.
 - **OWASP mapping.** Evasion → ML01, poisoning → ML02. Corruption and shift are tagged
   *non-adversarial robustness*.
 - **Trade-Off Index.** `T = (RA_def − RA_base) / max(CA_base − CA_def, 0.5 pp)`, always reported
@@ -152,16 +204,16 @@ Target adapter ──► Red team (UCB bandit over attack × ε arms) ──► 
 | Modality | Datasets (real shift set) | Models |
 |---|---|---|
 | Tabular | Adult · Credit-Card Fraud (2nd half, chronological) · Bank Marketing (last 20%, chronological) | LogReg, XGBoost, Random Forest, MLP |
-| Image | Fashion-MNIST · CIFAR-10 (CIFAR-10.1 v6) · GTSRB | compact ResNet-18, small ViT, CNN |
-| Text | IMDb (→SST-2) · SST-2 (→IMDb) · AG News | TF-IDF+LR, DistilBERT, BERT (published fine-tuned checkpoints) |
+| Image | Fashion-MNIST · CIFAR-10 (CIFAR-10.1 v6) · GTSRB | compact ResNet-18, small ViT, CNN; RobustBench CIFAR-10 checkpoints (WRN-28-10, two robust ResNet-18s) |
+| Text | IMDb (→SST-2) · SST-2 (→IMDb) · AG News | TF-IDF+LR; TextAttack DistilBERT and BERT checkpoints |
 
 | Family | Attacks |
 |---|---|
 | Evasion, white-box | FGSM, PGD, BPDA+EOT (adaptive) |
-| Evasion, black-box | Square, HopSkipJump (ART), transfer, TextFooler-style, DeepWordBug-style |
+| Evasion, black-box | Square, HopSkipJump (ART), transfer; text: TextAttack recipes (TextFooler, BAE, DeepWordBug), with simple built-in versions when TextAttack is not installed |
 | Corruption | images: Gaussian noise, brightness, contrast, cutout · tabular: sensor noise, median replacement · text: typos, word drops |
 | Shift | the real shift sets above ("not applicable" where none exists) |
-| Poisoning | label flip and backdoor at 1/5/10%, run through the victim's own defence pipeline |
+| Poisoning | label flip (1–10% of training rows) and backdoor (0.01–5%), run through the victim's own defence pipeline |
 
 Tabular attacks keep categoricals one-hot, integers integral and immutable features (e.g. age,
 race, sex) unchanged. Text attacks cap the share of changed words and require a minimum
@@ -171,24 +223,30 @@ similarity. An attack that can't apply is logged "not applicable" with the reaso
 
 ```
 arena/
-  core/        target.py, config.py, runner.py, results_store.py
-  data/        real loaders + constraint definitions (synthetic generators for tests only)
-  models/      baseline trainers per modality
-  attacks/     evasion/, corruption/, shift/, poisoning/, adapters.py (ART, Foolbox, TextAttack)
-  defences/    composable Defence implementations
-  search/      bandit.py, evolution.py, selfplay.py
-  scoring/     severity.py, tradeoff.py, sensitivity.py (hierarchical bootstrap, verdicts)
-  report/      templates, plots, sarif.py, pdf.py
-  experiments.py  paper matrix + H1–H6 tests
-  cli.py       train, attack, defend, arena, scan, report, dashboard, reproduce, ...
-  dashboard/   Streamlit app
-configs/  tests/  scripts/  docker/  .github/workflows/
+  core/             target adapters, config, metrics, results store
+  data/             real loaders + constraint definitions (synthetic generators for tests only)
+  models/           baseline trainers per modality; zoo.py (pretrained checkpoints)
+  attacks/          evasion/, corruption/, shift/, poisoning/, adapters.py (ART, Foolbox, TextAttack)
+  defences/         composable Defence implementations
+  search/           bandit.py, evolution.py, selfplay.py
+  scoring/          severity, trade-off index, statistics, per-family tables
+  report/           templates, plots, SARIF, PDF
+  scanner.py        the `arena scan` CI gate
+  fidelity.py       cheap scan vs reference evaluation (H8)
+  experiments.py    paper matrix, resumable runner, H1–H8 tests
+  ablations.py      ablation studies
+  paper_assets.py   paper figures, tables and LaTeX macros
+  cli.py            command line
+  dashboard/        Streamlit app
+configs/    notebooks/ (GPU run)    paper/ (LaTeX source)    scripts/    tests/    docker/
 ```
 
 ## Known limitations
 
-- The text attacks use a fixed synonym list and TF-IDF similarity, not counter-fitted embeddings
-  and USE as in the original papers. Reported text severities are therefore **lower bounds**.
+- The published numbers so far come from the fast run: small samples and few seeds (see [Results so far](#results-so-far)).
+- TextFooler uses TextAttack's SBERT encoder instead of USE, because TensorFlow conflicts with the pinned packages. The
+  built-in text attacks use a fixed synonym list and are weaker, so severities from them are **lower bounds**.
+- On some tabular models the backdoor trigger alone fools a clean model, so tabular poisoning severities are upper bounds.
 - The CPU training schedules under-train the image models compared with published results. The
   gap is reported per row in `results_summary.csv`.
 - Transformer checkpoints are frozen, so poisoning them is reported as "not applicable".
@@ -208,11 +266,13 @@ Unit tests use explicit synthetic data so they run offline. The paper runner use
 
 ```bibtex
 @misc{arena2026,
-  title  = {ARENA: Budget-Aware Red/Blue Evaluation of Image, Tabular and Text Classifiers},
-  author = {TODO},
+  title  = {ARENA: Budgeted Red-Teaming of Image, Tabular and Text Classifiers, and When a Cheap Scan Can Be Trusted},
+  author = {{ARENA authors}},
   year   = {2026},
-  note   = {Software and experiments: https://github.com/TODO/arena}
+  note   = {https://github.com/jaiswal04aditya/arena-ml-security}
 }
 ```
 
-License: MIT (see `pyproject.toml`).
+## License
+
+[MIT](LICENSE)

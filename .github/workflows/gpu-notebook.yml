@@ -1,0 +1,31 @@
+name: GPU notebook setup
+
+# Runs the setup and smoke cells of notebooks/full_run_gpu.ipynb on Linux with Python 3.12, as on Colab.
+on:
+  push:
+    branches: [main]
+    paths: ["notebooks/**", "pyproject.toml", "constraints.txt", ".github/workflows/gpu-notebook.yml"]
+
+jobs:
+  setup-cells:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      ARENA_SMOKE: "1"
+      PIP_NO_CACHE_DIR: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run the setup and smoke cells
+        run: |
+          python - <<'EOF'
+          import json
+          cells = json.load(open("notebooks/full_run_gpu.ipynb", encoding="utf-8"))["cells"]
+          code = ["".join(c["source"]) for c in cells if c["cell_type"] == "code"]
+          picked = [c for c in code if "check_zoo" not in c and "--full" not in c and "make_archive" not in c]
+          assert len(picked) == 3, len(picked)  # paths, install, smoke
+          for c in picked:
+              exec(c, globals())
+          EOF
