@@ -304,6 +304,7 @@ class _Ctx:
     def __init__(self, spec: dict, seed: int, mode: str, n_attack: int, device: str, source: str) -> None:
         self.spec, self.seed, self.mode, self.n_attack, self.device, self.source = spec, seed, mode, n_attack, device, source
         self._ds = self._target = self._pool = None
+        self.partial: Path | None = None  # mid-block checkpoint of the unit being run
         self.mcfg = ModelConfig(name=spec["model"], epochs=spec.get("epochs", 3), learning_rate=spec.get("lr", 1e-3),
                                 batch_size=spec.get("bs", 64), hidden_dims=[128, 64], n_estimators=200, max_depth=6)
 
@@ -435,7 +436,7 @@ def _blk_h5(c: _Ctx) -> dict[str, Any]:
 def _blk_bandit(c: _Ctx) -> dict[str, Any]:
     n = c.n_attack
     bm = benchmark_bandit(c.target, c.ds, seeds=list(range(5)), query_budget=40 * n * 14,
-                          n_pool=min(n, 200), queries_per_sample=50)
+                          n_pool=min(n, 200), queries_per_sample=50, checkpoint=c.partial)
     rows = [[r["ucb_queries"], r["rr_queries"]] for r in bm["runs"]]
     return {"collect": [_collect("h6", rows, [r["seed"] for r in bm["runs"]])], "extra": {"bandit": bm}}
 
@@ -536,10 +537,15 @@ def _run_units(store: UnitStore, specs: list[dict], seeds: list[int], mode: str,
             ctx = _Ctx(spec, seed, mode, n_attack, device, source)
             try:
                 for b in todo:
+                    # shortcut: only the bandit block checkpoints; a resumed unit's `seconds` covers the last session only.
+                    ctx.partial = store.path(ukeys[b]).with_suffix(".partial")
+                    if not resume:
+                        ctx.partial.unlink(missing_ok=True)
                     t0 = time.perf_counter()
                     payload = _run_block(ctx, b)
                     payload.update(block=b, spec=spec, seed=seed, mode=mode, seconds=round(time.perf_counter() - t0, 3))
                     store.save(ukeys[b], payload)
+                    ctx.partial.unlink(missing_ok=True)
                     print(f"[unit] {tag0}/s{seed}/{b}: {payload['seconds']:.1f}s", flush=True)
             except RuntimeError as exc:  # real dataset unavailable -> recorded, never substituted
                 skipped.append({"run": tag0, "reason": str(exc)[:300]})

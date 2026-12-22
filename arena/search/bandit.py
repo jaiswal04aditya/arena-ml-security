@@ -48,9 +48,12 @@ DECISIONS
 
 from __future__ import annotations
 
+import json
 import math
+import os
 from abc import ABC
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
@@ -475,19 +478,35 @@ def benchmark_bandit(
     n_pool: int = 200,
     batch_size: int = 8,
     queries_per_sample: int = 100,
+    checkpoint: Path | None = None,
 ) -> dict[str, Any]:
     """H6 benchmark on one target (live): exhaustive reference, then UCB1-mean vs round-robin over seeds.
 
     A method that never reaches-and-holds the threshold is charged the full `query_budget`
     (a conservative, censored value; the `censored` flags are reported alongside).
+
+    `checkpoint`: JSON file rewritten after the reference and after each seed, so an interrupted run
+    resumes. Seeds are independent, so a resumed result equals an uninterrupted one. The caller owns
+    the file: it must be specific to this configuration, and be deleted once the result is stored.
     """
     arms = arms or default_arms_for_modality(dataset.modality.value)
     X, y = _pool(target, dataset, None, None, n_pool, 0)
-    ref = exhaustive_reference(target, dataset, arms, X_eval=X, y_eval=y,
-                               queries_per_sample=queries_per_sample)
+    state = json.loads(checkpoint.read_text(encoding="utf-8")) if checkpoint and checkpoint.exists() else {}
+
+    def _save(rows: list[dict[str, Any]]) -> None:
+        if checkpoint:
+            tmp = checkpoint.with_name(checkpoint.name + ".tmp")
+            tmp.write_text(json.dumps({"reference": ref, "runs": rows}, default=float), encoding="utf-8")
+            os.replace(tmp, checkpoint)
+
+    ref = state.get("reference") or exhaustive_reference(target, dataset, arms, X_eval=X, y_eval=y,
+                                                         queries_per_sample=queries_per_sample)
     thresh = fraction * ref["worst_severity"]
-    rows = []
+    rows = state.get("runs", [])
+    _save(rows)
     for s in seeds:
+        if any(r["seed"] == s for r in rows):
+            continue
         kw = {"query_budget": query_budget, "seed": s, "batch_size": batch_size,
               "queries_per_sample": queries_per_sample, "X_eval": X, "y_eval": y, "reference": ref}
         u = UCBBanditSearch(arms, query_budget=query_budget, seed=s, batch_size=batch_size,
@@ -499,6 +518,7 @@ def benchmark_bandit(
         rows.append({"seed": s, "ucb_queries": qu or query_budget, "rr_queries": qr or query_budget,
                      "ucb_censored": qu is None, "rr_censored": qr is None,
                      "ucb_recommended": u["recommended_arm"], "rr_recommended": r["recommended_arm"]})
+        _save(rows)
     return {"reference": ref, "threshold": thresh, "fraction": fraction, "runs": rows,
             "query_budget": query_budget, "n_pool": int(len(y)), "batch_size": batch_size}
 

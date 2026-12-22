@@ -70,3 +70,33 @@ def test_default_arm_grid() -> None:
     assert len(default_arms_for_modality("image")) == 14
     assert max(a.epsilon for a in default_arms_for_modality("image") if a.attack_name != "corruption_suite") <= 16 / 255 + 1e-9
     assert {a.attack_name for a in default_arms_for_modality("text")} >= {"textfooler", "deepwordbug"}
+
+
+def test_benchmark_resumes_from_checkpoint_with_identical_result(tmp_path, monkeypatch) -> None:
+    """Real attacks: kill the benchmark mid-way, resume, and compare with an uninterrupted run."""
+    ds, t = _adult()
+    arms = [BanditArm("square", 0.3), BanditArm("pgd", 0.3), BanditArm("fgsm", 0.1)]
+    kw = {"seeds": [0, 1, 2], "query_budget": 1500, "n_pool": 30, "queries_per_sample": 10}
+    full = benchmark_bandit(t, ds, arms, **kw)
+
+    ck, real, calls = tmp_path / "u.partial", bandit.run_round_robin_baseline, []
+
+    def dies_in_seed_1(*a, **k):
+        calls.append(k["seed"])
+        if k["seed"] == 1:
+            raise KeyboardInterrupt
+        return real(*a, **k)
+
+    monkeypatch.setattr(bandit, "run_round_robin_baseline", dies_in_seed_1)
+    try:
+        benchmark_bandit(t, ds, arms, checkpoint=ck, **kw)
+    except KeyboardInterrupt:
+        pass
+    assert calls == [0, 1] and ck.exists()
+
+    resumed_seeds = []
+    monkeypatch.setattr(bandit, "run_round_robin_baseline",
+                        lambda *a, **k: (resumed_seeds.append(k["seed"]), real(*a, **k))[1])
+    monkeypatch.setattr(bandit, "exhaustive_reference", None)  # must come from the checkpoint
+    assert benchmark_bandit(t, ds, arms, checkpoint=ck, **kw) == full
+    assert resumed_seeds == [1, 2]
