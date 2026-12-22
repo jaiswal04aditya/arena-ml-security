@@ -1098,7 +1098,11 @@ def _results_md(out: Path, payload: dict[str, Any], summary: pd.DataFrame) -> No
 
 
 def _notebook(out: Path) -> None:
-    import nbformat as nbf
+    try:
+        import nbformat as nbf
+    except ImportError:  # optional extra: every table and verdict is already written
+        print("[export] arena_analysis.ipynb not written: nbformat is not installed (pip install -e .[notebook])", flush=True)
+        return
 
     nb = nbf.v4.new_notebook()
     code = [

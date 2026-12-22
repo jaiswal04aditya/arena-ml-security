@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -159,3 +161,11 @@ def test_load_units_ignores_superseded_and_rejects_duplicates(tmp_path):
     store.save(UnitStore.key(other, "fast", 0, "bandit"), {**unit, "spec": other})
     with pytest.raises(ValueError, match="Duplicate"):
         load_units(tmp_path)
+
+
+def test_export_skips_the_notebook_when_nbformat_is_missing(tmp_path, monkeypatch, capsys):
+    from arena.experiments import _notebook
+
+    monkeypatch.setitem(sys.modules, "nbformat", None)  # makes `import nbformat` raise ImportError
+    _notebook(tmp_path)
+    assert "nbformat is not installed" in capsys.readouterr().out and not list(tmp_path.iterdir())
