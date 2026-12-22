@@ -61,8 +61,14 @@ def model_rankings(findings: pd.DataFrame) -> pd.DataFrame:
     return long.sort_values(["scope", "rank"]).reset_index(drop=True)
 
 
-def poisoning_resistance(findings: pd.DataFrame, attack: str = "backdoor", asr_threshold: float = 0.5) -> pd.DataFrame:
-    """Minimum poisoning rate reaching `asr_threshold` ASR, per seed and summarised per model."""
+def poisoning_resistance(findings: pd.DataFrame, attack: str = "backdoor", asr_threshold: float = 0.5,
+                         controls: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Minimum poisoning rate reaching `asr_threshold` ASR, per seed and summarised per model.
+
+    `controls` (KEY + seed + trigger_only_asr: the ASR b of the trigger on the clean model) adds the
+    secondary (post hoc) columns `trigger_only_asr` and `median_min_rate_gain`, the same minimum rate
+    for the baseline-corrected gain (ASR - b) / (1 - b): how much of the ASR the poisoning itself caused.
+    """
     ok = _ok(findings)
     ok = ok[ok.attack_name == attack]
     if ok.empty:
@@ -76,6 +82,15 @@ def poisoning_resistance(findings: pd.DataFrame, attack: str = "backdoor", asr_t
     out = ps.groupby(KEY).agg(median_min_rate=("min_rate", "median"), n_seeds=("seed", "nunique"),
                               n_censored=("min_rate", lambda v: int(np.isinf(v).sum())),
                               max_rate_tested=("max_rate_tested", "max")).reset_index()
+    if controls is not None and len(controls):
+        g = ok.merge(controls, on=KEY + ["seed"])
+        g["gain"] = (g.attack_success_rate - g.trigger_only_asr) / (1 - g.trigger_only_asr).clip(lower=1e-9)
+        per = g.groupby(KEY + ["seed"]).apply(lambda d: pd.Series({
+            "trigger_only_asr": d.trigger_only_asr.iloc[0],
+            "gain_rate": d[d.gain >= asr_threshold].epsilon.min() if (d.gain >= asr_threshold).any() else np.inf,
+        }), include_groups=False)
+        out = out.merge(per.groupby(KEY).agg(trigger_only_asr=("trigger_only_asr", "mean"),
+                                             median_min_rate_gain=("gain_rate", "median")).reset_index(), on=KEY, how="left")
     out["display"] = [f"> {m:.3g}" if np.isinf(v) else f"{v:.3g}" for v, m in zip(out.median_min_rate, out.max_rate_tested)]
     out["asr_threshold"] = asr_threshold
     return out.sort_values("median_min_rate").reset_index(drop=True)

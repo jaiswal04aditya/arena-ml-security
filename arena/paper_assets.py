@@ -121,6 +121,11 @@ def plot_poisoning(pr: pd.DataFrame, out_stem: Path) -> None:
     for i, (f, v) in enumerate(zip(finite, vals)):
         if not f:
             ax.text(v * 100 * 1.1, i, "> max tested", va="center", fontsize=6)
+    if "median_min_rate_gain" in pr:  # secondary (post hoc): corrected for the trigger's effect on a clean model
+        gain = pr.median_min_rate_gain.to_numpy(float)
+        ok = np.isfinite(gain)
+        ax.plot(gain[ok] * 100, y[ok], "D", color="#D55E00", markersize=3.5, label="baseline-corrected")
+        ax.legend(frameon=False, loc="lower right")
     ax.set_yticks(y, [f"{d}/{m}".replace("zoo:", "") for d, m in zip(pr.dataset, pr.model)])
     ax.set_xscale("log")
     ax.set_xlabel("min. backdoor poisoning rate for 50% ASR (%), median over seeds")
@@ -242,6 +247,9 @@ def results_macros(run: Path, out_tex: Path) -> Path:
     if pr.exists():
         d = pd.read_csv(pr)
         lines.append(_macro("poisonModels", len(d)))
+        if "trigger_only_asr" in d:
+            lines.append(_macro("poisonTriggerOnly", int((d.trigger_only_asr >= d.asr_threshold).sum())))
+            lines.append(_macro("poisonGainCensored", int((~np.isfinite(d.median_min_rate_gain)).sum())))
         lines.append(_macro("poisonCensored", int((~np.isfinite(d.median_min_rate)).sum())))
     fid = run / "tables" / "fidelity.csv"
     if fid.exists():

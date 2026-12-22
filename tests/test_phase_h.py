@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from arena.ablations import ABLATIONS, batch_size, eps_dimension, load_config, severity_weights
+from arena.experiments import UnitStore
 
 
 def _fake_run(tmp_path):
@@ -23,11 +23,10 @@ def _fake_run(tmp_path):
              "exhaustive_queries": 2000.0, "n_pool": 100}
     runs = [{"strategy": s, "seed": k, "q_to_target": 100.0, "censored": False, "auc": a, "recommended": "pgd@0.3",
              "queries": [100.0], "fraction_found": [1.0]} for s, a in (("ucb_max", 0.9), ("round_robin", 0.5)) for k in range(2)]
-    unit = {"block": "maxbandit", "seed": 0, "spec": {"modality": "tabular", "dataset": "d", "model": "m"},
+    unit = {"block": "maxbandit", "seed": 0, "mode": "fast", "spec": {"modality": "tabular", "dataset": "d", "model": "m"},
             "extra": {"replay_table": table, "maxbandit": {"runs": runs, "query_budget": 4 * 32 * 5.0 * 5, "batch_size": 32,
                                                            "worst_arm": "pgd@0.3", "n_arms": 4}}}
-    (tmp_path / "units").mkdir()
-    (tmp_path / "units" / "d__m__s0__maxbandit__x.json").write_text(json.dumps(unit), encoding="utf-8")
+    UnitStore(tmp_path).save(UnitStore.key(unit["spec"], "fast", 0, "maxbandit"), unit)
     return tmp_path
 
 

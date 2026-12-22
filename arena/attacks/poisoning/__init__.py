@@ -101,6 +101,22 @@ def poison_backdoor(
     return X_p, y_p, poison_idx
 
 
+def triggered_asr(model: Target, dataset: DatasetBundle, target_class: int = 0) -> float:
+    """Share of triggered non-target test samples classified as `target_class`.
+
+    On a poisoned model this is the backdoor ASR; on a clean model it is the trigger-only baseline.
+    """
+    non_t = np.where(dataset.y_test != target_class)[0]
+    if len(non_t) == 0:
+        return 0.0
+    X_nt = [dataset.X_test[int(i)] for i in non_t] if dataset.modality == Modality.TEXT else dataset.X_test[non_t]
+    trig = 1.0
+    if dataset.modality == Modality.TABULAR and dataset.constraints.clip_max is not None:
+        cmax = np.asarray(dataset.constraints.clip_max, dtype=np.float64)
+        trig = float(cmax[-1]) if cmax.ndim == 1 else float(cmax)
+    return float(np.mean(model.predict(_apply_backdoor_trigger(X_nt, dataset.modality, trig)) == target_class))
+
+
 class LabelFlipPoisonAttack(Attack):
     """Availability poisoning via training label flips (Biggio et al., 2012)."""
 
@@ -233,22 +249,7 @@ class BackdoorPoisonAttack(Attack):
         p_clean_preds = poisoned_target.predict(dataset.X_test)
         p_clean_m = compute_metrics(dataset.y_test, p_clean_preds, dataset.primary_metric)["primary"]
 
-        # Triggered ASR on non-target test samples
-        non_t = np.where(dataset.y_test != target_class)[0]
-        if len(non_t) == 0:
-            asr = 0.0
-        else:
-            if dataset.modality == Modality.TEXT:
-                X_nt = [dataset.X_test[int(i)] for i in non_t]
-                X_trig = _apply_backdoor_trigger(X_nt, dataset.modality)
-            elif dataset.modality == Modality.TABULAR and dataset.constraints.clip_max is not None:
-                cmax = np.asarray(dataset.constraints.clip_max, dtype=np.float64)
-                trig = float(cmax[-1]) if cmax.ndim == 1 else float(cmax)
-                X_trig = _apply_backdoor_trigger(dataset.X_test[non_t], dataset.modality, trig)
-            else:
-                X_trig = _apply_backdoor_trigger(dataset.X_test[non_t], dataset.modality, 1.0)
-            trig_preds = poisoned_target.predict(X_trig)
-            asr = float(np.mean(trig_preds == target_class))
+        asr = triggered_asr(poisoned_target, dataset, target_class)
 
         return AttackResult(
             attack_name=self.name,
@@ -279,4 +280,5 @@ __all__ = [
     "LabelFlipPoisonAttack",
     "poison_backdoor",
     "poison_label_flip",
+    "triggered_asr",
 ]

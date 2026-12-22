@@ -23,7 +23,6 @@ DECISIONS
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +30,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from arena.experiments import maxbandit_runs, write_table
+from arena.experiments import load_units, maxbandit_runs, write_table
 from arena.search.bandit import anytime_auc, make_strategy, replay_run
 
 ABLATIONS = ("eps_dimension", "selfplay_rounds", "at_method", "batch_size", "severity_weights")
@@ -45,7 +44,7 @@ def load_config(name: str, config_dir: str | Path = "configs/ablations") -> dict
 
 
 def _maxbandit_units(run: Path) -> list[dict[str, Any]]:
-    units = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((run / "units").glob("*__maxbandit__*.json"))]
+    units = load_units(run, "maxbandit")
     if not units:
         raise FileNotFoundError(f"No maxbandit units in {run}/units: run `arena reproduce --paper` first.")
     return units

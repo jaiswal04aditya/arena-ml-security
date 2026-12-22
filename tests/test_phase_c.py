@@ -68,3 +68,29 @@ def test_weight_sensitivity_reports_tau_and_overlap() -> None:
     assert set(sens.weight) == {"w_I", "w_K", "w_C", "w_V"} and set(sens.delta) == {0.1, -0.1, 0.2, -0.2}
     ev = sens[sens.scope == "evasion"]
     assert (ev.kendall_tau == 1.0).all() and (ev.top3_overlap == 1.0).all()  # one attack: ranking is weight-invariant
+
+
+def test_trigger_baseline_separates_poisoning_from_the_trigger() -> None:
+    f = _findings()
+    ctl = pd.DataFrame([{"modality": "tabular", "dataset": "d", "model": m, "seed": s, "trigger_only_asr": b}
+                        for m, b in (("a", 0.88), ("b", 0.0), ("c", 0.0)) for s in (0, 1, 2)])
+    pr = poisoning_resistance(f, controls=ctl).set_index("model")
+    raw = poisoning_resistance(f).set_index("model")
+    assert pr.loc["a", "median_min_rate"] == raw.loc["a", "median_min_rate"] == 0.001  # raw column unchanged
+    assert np.isinf(pr.loc["a", "median_min_rate_gain"])  # 0.90 vs a 0.88 baseline: the trigger did it
+    assert pr.loc["b", "median_min_rate_gain"] == 0.01
+
+
+def test_triggered_asr_matches_the_stored_backdoor_metric() -> None:
+    from arena.attacks import AttackBudget, get_attack
+    from arena.attacks.poisoning import poison_backdoor, triggered_asr
+    from arena.core.config import DataConfig, ModelConfig
+    from arena.data import load_dataset
+    from arena.models import train_model
+
+    ds = load_dataset(DataConfig(name="adult", modality="tabular", max_train_samples=300, max_test_samples=100,
+                                 source="synthetic"), seed=0)
+    cfg = ModelConfig(name="logreg")
+    r = get_attack("backdoor").run(train_model(ds, cfg, seed=0), ds, AttackBudget(epsilon=0.05, seed=0, extra={"model_config": cfg}))
+    X_p, y_p, _ = poison_backdoor(ds.X_train, ds.y_train, ds.modality, 0.05, 0, 0, ds.constraints)
+    assert r.attack_success_rate == triggered_asr(train_model(ds, cfg, seed=0, X_override=X_p, y_override=y_p), ds)

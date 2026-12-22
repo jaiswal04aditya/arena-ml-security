@@ -145,3 +145,17 @@ def test_sklearn_gradient_handles_classes_missing_from_training():
     p0 = t.raw_model.predict_proba(X[:1])[0, 0]
     p1 = t.raw_model.predict_proba(X[:1] - 0.05 * g[:1])[0, 0]
     assert p1 > p0
+
+
+def test_load_units_ignores_superseded_and_rejects_duplicates(tmp_path):
+    from arena.experiments import UnitStore, load_units
+    spec = {"modality": "tabular", "dataset": "adult", "model": "xgboost"}
+    unit = {"spec": spec, "mode": "fast", "seed": 0, "block": "bandit"}
+    store, key = UnitStore(tmp_path), UnitStore.key(spec, "fast", 0, "bandit")
+    store.save(key, {**unit, "v": "new"})
+    store.save(key[:-10] + "0123456789", {**unit, "v": "old protocol"})
+    assert [u["v"] for u in load_units(tmp_path)] == ["new"]
+    other = {**spec, "n_tr": 5}  # same run under a different spec: both keys are self-consistent
+    store.save(UnitStore.key(other, "fast", 0, "bandit"), {**unit, "spec": other})
+    with pytest.raises(ValueError, match="Duplicate"):
+        load_units(tmp_path)

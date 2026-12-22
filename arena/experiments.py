@@ -80,6 +80,13 @@ DECISIONS (laptop fast run, exploratory)
   ms/image, 2 threads), about 20 h of units, so the laptop queue runs it last, after an interim
   export; the order changes wall-clock time only, never a unit's result.
 
+DECISIONS (added after the interim export)
+* `load_units` reads only units whose key matches the current code, and raises on duplicates: an early
+  interim export had pooled 25 superseded units (old backdoor grid, old bandit protocol) with new ones.
+* `trigger_control`, secondary (post hoc): ASR of the backdoor trigger on the CLEAN model. Reason: on
+  Bank Marketing the ASR barely depended on the poisoning rate, so raw ASR overstates the poisoning.
+  Registered statistics (H4) and severity still use raw ASR; the correction is reported next to them.
+
 KNOWN LIMITATIONS (printed with the results): text attacks are lexicon-based TextFooler/
 DeepWordBug variants with TF-IDF similarity unless TextAttack is installed (see the `text_attack_impl`
 column), so text severities are lower bounds; CPU schedules under-train image models relative to
@@ -218,6 +225,8 @@ def expected_findings(attack: str, modality: str, applicable: bool, mode: str = 
 def blocks_for(spec: dict[str, Any], seed: int) -> list[str]:
     mod, m = spec["modality"], spec["model"]
     b = ["train"] + [f"atk:{a}" for a in attacks_for(mod)]
+    if not m.startswith("zoo:"):
+        b.append("trigger_control")
     if (mod == "image" and m == "resnet18") or (mod == "tabular" and m == "mlp"):
         b.append("h2h4")
     if mod == "image" and m == "resnet18":
@@ -296,6 +305,27 @@ class UnitStore:
         tmp = self.path(key).with_suffix(".tmp")
         tmp.write_text(json.dumps(_jsonable(payload), default=str), encoding="utf-8")
         os.replace(tmp, self.path(key))
+
+
+def load_units(run: str | Path, block: str | None = None) -> list[dict[str, Any]]:
+    """Current units of a run. A unit written under an older config/block version keeps its old key and is
+    skipped; two current units for the same (dataset, model, seed, block) are an error, never pooled."""
+    units: dict[tuple, dict[str, Any]] = {}
+    stale = 0
+    for p in sorted((Path(run) / "units").glob("*.json")):
+        u = json.loads(p.read_text(encoding="utf-8"))
+        if block is not None and u["block"] != block:
+            continue
+        if p.stem != UnitStore.key(u["spec"], u["mode"], u["seed"], u["block"]):
+            stale += 1
+            continue
+        k = (u["mode"], u["spec"]["dataset"], u["spec"]["model"], u["seed"], u["block"])
+        if k in units:
+            raise ValueError(f"Duplicate units for {k} in {run}/units: remove the outdated one.")
+        units[k] = u
+    if stale:
+        print(f"[units] ignored {stale} superseded unit file(s) in {run}/units", flush=True)
+    return list(units.values())
 
 
 class _Ctx:
@@ -487,6 +517,13 @@ def _blk_fidelity(c: _Ctx, defence: str | None = None) -> dict[str, Any]:
                                                                      textattack_available())}}
 
 
+def _blk_trigger_control(c: _Ctx) -> dict[str, Any]:
+    from arena.attacks.poisoning import triggered_asr
+
+    return {"trigger_control": {**{k: c.spec[k] for k in ("modality", "dataset", "model")}, "seed": c.seed,
+                                "trigger_only_asr": triggered_asr(c.target, c.ds)}}
+
+
 def _run_block(c: _Ctx, block: str) -> dict[str, Any]:
     if block == "train":
         return _blk_train(c)
@@ -494,7 +531,8 @@ def _run_block(c: _Ctx, block: str) -> dict[str, Any]:
         return _blk_attack(c, block[4:])
     if block.startswith("fidelity"):
         return _blk_fidelity(c, block.split(":", 1)[1] if ":" in block else None)
-    return {"h2h4": _blk_h2h4, "h3": _blk_h3, "h5": _blk_h5, "bandit": _blk_bandit, "maxbandit": _blk_maxbandit}[block](c)
+    return {"h2h4": _blk_h2h4, "h3": _blk_h3, "h5": _blk_h5, "bandit": _blk_bandit, "maxbandit": _blk_maxbandit,
+            "trigger_control": _blk_trigger_control}[block](c)
 
 
 def _parse_only(only: list[str] | None) -> dict[str, set[str]]:
@@ -605,8 +643,7 @@ def export_only(out_dir: str | Path, mode: str = "fast") -> dict[str, Any]:
     per-chunk exports only see their own units. Seeds are reported as found in the units.
     """
     out = Path(out_dir)
-    units = [json.loads(q.read_text(encoding="utf-8")) for q in sorted((out / "units").glob("*.json"))]
-    units = [u for u in units if u.get("mode") == mode]
+    units = [u for u in load_units(out) if u["mode"] == mode]
     prev = out / "hypotheses.json"
     ext = json.loads(prev.read_text(encoding="utf-8")).get("seed_extensions", []) if prev.exists() else []
     seeds = sorted({u["seed"] for u in units})
@@ -853,7 +890,7 @@ def export(out: Path, mode: str, seeds: list[int], units: list[dict[str, Any]],
         fdf.drop(columns=["details", "per_sample_success", "elapsed_seconds"], errors="ignore").to_csv(
             out / "findings.csv", index=False)
     if findings:
-        _family_outputs(out, fdf)
+        _family_outputs(out, fdf, pd.DataFrame([u["trigger_control"] for u in units if u.get("trigger_control")]))
     _maxbandit_outputs(out, units)
     summary.to_csv(out / "results_summary.csv", index=False)
     (out / "results_summary.tex").write_text(summary.to_latex(index=False, float_format="%.3f", na_rep="--"), encoding="utf-8")
@@ -887,7 +924,7 @@ def write_table(df: pd.DataFrame, stem: Path, float_format: str = "%.3f") -> Non
                                         encoding="utf-8")
 
 
-def _family_outputs(out: Path, fdf: pd.DataFrame) -> None:
+def _family_outputs(out: Path, fdf: pd.DataFrame, controls: pd.DataFrame | None = None) -> None:
     """Phase C tables/figure: per-family severity, rankings, poisoning resistance, weight sensitivity."""
     from arena.report.plots import plot_family_heatmap
     from arena.scoring.sensitivity import weight_sensitivity
@@ -903,7 +940,7 @@ def _family_outputs(out: Path, fdf: pd.DataFrame) -> None:
     wide = family_matrix(fdf)
     write_table(wide, tdir / "family_matrix", "%.2f")
     write_table(model_rankings(fdf), tdir / "model_rankings")
-    write_table(poisoning_resistance(fdf), tdir / "poisoning_resistance", "%.4f")
+    write_table(poisoning_resistance(fdf, controls=controls), tdir / "poisoning_resistance", "%.4f")
     sens = weight_sensitivity(fdf)
     write_table(sens, tdir / "sensitivity_weights", "%.3f")
     if len(sens):
@@ -959,7 +996,7 @@ def best_strategy_for(out: Path, units: list[dict[str, Any]], mode: str) -> tupl
         cands = [Path(os.environ["ARENA_FAST_DIR"])] if os.environ.get("ARENA_FAST_DIR") else [out / "fast", out.parent / "fast"]
         fast = next((c for c in cands if any((c / "units").glob("*__maxbandit__*.json"))), None)
         if fast is not None:
-            src = [json.loads(q.read_text(encoding="utf-8")) for q in sorted((fast / "units").glob("*__maxbandit__*.json"))]
+            src = load_units(fast, "maxbandit")
             chosen_from = f"fast-mode run {fast}"
         else:
             chosen_from = "this run (DEVIATION: fast-mode maxbandit units not found)"
