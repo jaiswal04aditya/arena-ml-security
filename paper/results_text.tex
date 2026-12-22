@@ -34,23 +34,29 @@ impact of only \hypFiveBEffect{} (CI $[\hypFiveBLow, \hypFiveBHigh]$). Both pred
 integral and one-hot groups valid, evasion is weak on Adult and Bank Marketing; the credit-card fraud model, whose
 features are continuous, is the exception (Fig.~\ref{fig:heatmap}).
 
-\textbf{H6 and H7 (bandits).} Against round-robin, UCB1 changes the query count by a factor whose reduction is
-\hypSixEffect{} (CI $[\hypSixLow, \hypSixHigh]$; \hSixRuns{} runs on \hSixTargets{} targets, of which
-\hSixCensUcb{} UCB1 and \hSixCensRr{} round-robin runs never reach the target within budget). The best
-max-seeking strategy (\hypSevenStrategy) does not beat UCB1 either (pooled reduction \hypSevenEffect, CI
-$[\hypSevenLow, \hypSevenHigh]$). With about a dozen arms, one pass over the suite already finds a near-worst
+\textbf{H6 and H7 (bandits).} Against round-robin, the query reduction of UCB1 is
+\hypSixEffect{} (negative means more queries; CI $[\hypSixLow, \hypSixHigh]$; \hSixRuns{} runs on \hSixTargets{} targets, of which
+\hSixCensUcb{} UCB1 and \hSixCensRr{} round-robin runs never reach the target within budget). No
+max-seeking strategy beats UCB1 either: the pooled reductions are \hypSevenUcbMax{} (UCB-max), \hypSevenThreshold{}
+(threshold ascent) and \hypSevenHalving{} (successive halving). All three Holm-adjusted $p$-values tie at 1, a case the
+registration did not foresee, so Table~\ref{tab:hyp} shows the first strategy in our list (\hypSevenStrategy, CI
+$[\hypSevenLow, \hypSevenHigh]$). The registered rule rejects H7 because no point estimate is positive; the
+interval is wide and does not exclude a moderate saving. With about a dozen arms, one pass over the suite already finds a near-worst
 arm on image models, while on Adult both methods often fail to settle on a near-worst arm within budget
 (Table~\ref{tab:bandit}). For suites of this size a fixed schedule is an adequate default.
 
 \textbf{H8 (scan fidelity).} At 10\% of the reference budget the scan ranks \hypEightN{} targets with $\tau$ =
 \hypEightEffect{} (CI $[\hypEightLow, \hypEightHigh]$). The targets include defended variants and several seeds
-of the same tabular models, so they are not independent and the interval is optimistic. The ranking is more
-useful than the gate: of the \gateRefHigh{} targets the reference places in the \emph{high} band, the scan
-passes a fraction of \gateFalsePass{} (Table~\ref{tab:gate}). A budgeted scan should not be the only release check.
+of the same tabular models, so they are not independent and the interval is optimistic. Pooling also helps: within a
+modality $\tau$ is \fidTenImage{} for images (CI $[\fidTenImageLow, \fidTenImageHigh]$), \fidTenTabular{} for tabular
+models (CI $[\fidTenTabularLow, \fidTenTabularHigh]$) and \fidTenText{} for text (CI $[\fidTenTextLow, \fidTenTextHigh]$),
+and the image and text intervals include zero. The gate is weak too: of the \gateRefHigh{} targets the reference places
+in the \emph{high} band, the scan passes a fraction of \gateFalsePass{} (Table~\ref{tab:gate}), among them the undefended
+WRN-28-10 and all high-severity text models. A budgeted scan should not be the only release check.
 
 \textbf{Poisoning, with a trigger-only control.} Raw backdoor success suggests that some tabular models fall to a
 handful of poisoned rows. A secondary (post hoc) control changes that reading. We added it because success on Bank
 Marketing barely depended on the poisoning rate: applying the trigger to the \emph{clean} model already exceeds the
 50\% threshold on \poisonTriggerOnly{} of \poisonModels{} models. After subtracting this baseline the required rates
-rise, and \poisonGainCensored{} model(s) never reach the threshold (Fig.~\ref{fig:poison}). Severity and H4 keep the
+rise on Adult and Bank Marketing, and \poisonGainCensored{} model(s) never reach the threshold (Fig.~\ref{fig:poison}). Severity and H4 keep the
 registered raw success rate, so tabular poisoning severities are upper bounds.

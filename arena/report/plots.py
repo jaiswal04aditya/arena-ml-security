@@ -213,6 +213,6 @@ def plot_fidelity(summary: Any, out_stem: str | Path) -> list[Path]:
         ax.text(0.03, 0.5, "tau undefined (too few models)", fontsize=7)
     ax.set_xlabel("scan budget (fraction of reference queries)")
     ax.set_ylabel("Kendall tau vs reference")
-    ax.set_ylim(-0.2, 1.05)
-    ax.legend(frameon=False, fontsize=6, loc="lower right")
+    ax.set_ylim(-1.05, 1.05)  # tau's full range: a cropped axis hid negative values
+    ax.legend(frameon=False, fontsize=6, loc="upper center", bbox_to_anchor=(0.5, -0.25), ncol=2)
     return save_figure(fig, out_stem)

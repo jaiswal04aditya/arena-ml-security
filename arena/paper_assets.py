@@ -70,12 +70,13 @@ def plot_pareto(runs: list[dict[str, Any]], out_stem: Path) -> None:
             continue
         sc = ax.scatter(df.clean_accuracy, df.robust_accuracy, c=np.log10(df.latency_ms.clip(lower=1e-3)), cmap="cividis",
                         s=14, edgecolor="black", linewidth=0.3)
-        front = df[df.is_pareto].sort_values("clean_accuracy")
-        ax.plot(front.clean_accuracy, front.robust_accuracy, color="#D55E00", linewidth=0.8, label="Pareto front (all seeds)")
+        front = df[df.is_pareto]  # optimal within its seed on clean, robust AND latency, so no 2-D line joins them
+        ax.scatter(front.clean_accuracy, front.robust_accuracy, s=40, facecolor="none", edgecolor="#D55E00", linewidth=0.9,
+                   label="Pareto-optimal (per seed)")
         ax.set_title(f"{spec['dataset']} / {spec['model']}", loc="left")
         ax.set_xlabel("clean accuracy")
-        ax.set_ylabel("robust accuracy")
-        ax.legend(frameon=False, loc="lower left")
+        ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.2))
+    axes[0][0].set_ylabel("robust accuracy")
     if sc is not None:
         fig.colorbar(sc, ax=axes[0].tolist(), label="log10 latency (ms/sample)", shrink=0.85)
     save_figure(fig, out_stem)
@@ -125,10 +126,12 @@ def plot_poisoning(pr: pd.DataFrame, out_stem: Path) -> None:
         gain = pr.median_min_rate_gain.to_numpy(float)
         ok = np.isfinite(gain)
         ax.plot(gain[ok] * 100, y[ok], "D", color="#D55E00", markersize=3.5, label="baseline-corrected")
-        ax.legend(frameon=False, loc="lower right")
+        for i in np.flatnonzero(~ok & finite):
+            ax.text(vals[i] * 100 * 1.15, i, "corrected: > max tested", va="center", fontsize=6, color="#D55E00")
+        ax.legend(frameon=False, loc="lower center", bbox_to_anchor=(0.5, 1.0))
     ax.set_yticks(y, [f"{d}/{m}".replace("zoo:", "") for d, m in zip(pr.dataset, pr.model)])
     ax.set_xscale("log")
-    ax.set_xlabel("min. backdoor poisoning rate for 50% ASR (%), median over seeds")
+    ax.set_xlabel("min. poisoning rate for 50% ASR (%)")
     save_figure(fig, out_stem)
 
 
@@ -222,6 +225,7 @@ def _macro(name: str, value: Any) -> str:
 
 _NAMES = {"fashion_mnist": "Fashion", "cifar10": "Cifar", "gtsrb": "Gtsrb"}
 _SIZES = {8: "Eight", 32: "ThirtyTwo", 128: "OneTwentyEight"}
+_MAX_NAMES = {"ucb_max": "UcbMax", "threshold_ascent": "Threshold", "successive_halving_max": "Halving"}
 
 
 def _breakdown_macros(run: Path, out: Path) -> list[str]:
@@ -264,8 +268,10 @@ def _breakdown_macros(run: Path, out: Path) -> list[str]:
             lines += [_macro("gateFalsePass", float(d.false_pass_rate.iloc[0])), _macro("gateRefHigh", int(d.n_ref_high.iloc[0]))]
     abl = out / "ablations"
     if (abl / "batch_size.csv").exists():
-        lines += [_macro(f"ablBatch{x.modality.title()}{_SIZES[x.batch_size]}", float(x.mean_auc))
-                  for x in pd.read_csv(abl / "batch_size.csv").itertuples() if x.batch_size in _SIZES]
+        for x in pd.read_csv(abl / "batch_size.csv").itertuples():
+            if x.batch_size in _SIZES:
+                nm = x.modality.title() + _SIZES[x.batch_size]
+                lines += [_macro("ablBatch" + nm, float(x.mean_auc)), _macro("ablCens" + nm, float(x.censored_frac))]
     if (abl / "eps_dimension.csv").exists():
         lines += [_macro(f"ablEps{x.modality.title()}{'With' if x.arm_set == 'attack_x_epsilon' else 'Without'}", float(x.mean_auc))
                   for x in pd.read_csv(abl / "eps_dimension.csv").itertuples()]
@@ -305,6 +311,8 @@ def results_macros(run: Path, out_tex: Path) -> Path:
                           _macro(k + "WinRate", sec["win_rate"]), _macro(k + "Pilot", sec["mean_per_run_ratio_pilot_statistic"])]
             if h["id"] == "H7" and h.get("best_strategy"):
                 lines.append(_macro("hypSevenStrategy", h["best_strategy"]))
+                lines += [_macro("hypSeven" + _MAX_NAMES[s], v["pooled_reduction"])
+                          for s, v in h.get("per_strategy", {}).items() if s in _MAX_NAMES]
             if h["id"] == "H8" and h.get("strategy"):
                 lines.append(_macro("hypEightStrategy", h["strategy"]))
         lines.append(_macro("nUnits", hyp.get("n_units")))
@@ -319,6 +327,10 @@ def results_macros(run: Path, out_tex: Path) -> Path:
     fid = run / "tables" / "fidelity.csv"
     if fid.exists():
         f = pd.read_csv(fid)
+        part = f[(f.scope != "all") & (f.budget_frac == 0.10) & (f.strategy != "round_robin")]
+        for x in part.itertuples():  # per-modality parts of H8
+            nm = "fidTen" + x.scope.title()
+            lines += [_macro(nm, x.kendall_tau), _macro(nm + "Low", x.tau_ci_low), _macro(nm + "High", x.tau_ci_high)]
         f = f[f.scope == "all"]
         for frac, name in ((0.01, "One"), (0.05, "Five"), (0.10, "Ten"), (0.25, "TwentyFive")):
             g = f[f.budget_frac == frac]

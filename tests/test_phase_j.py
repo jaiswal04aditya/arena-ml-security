@@ -59,3 +59,22 @@ def test_breakdown_macros_report_the_parts_of_pooled_effects(tmp_path) -> None:
             "spec": spec, "mode": "fast", "seed": 0, "block": "h3", "collect": [{"key": "h3", "seeds": [0], "data": [rob, rob]}]})
     tex = results_macros(run, tmp_path / "m.tex").read_text(encoding="utf-8")
     assert r"\newcommand{\hThreeFashionOblivious}{0.8}" in tex and r"\newcommand{\hThreeGtsrbAdaptive}{0}" in tex
+
+
+def test_macros_cover_h7_strategies_h8_modalities_and_batch_censoring(tmp_path) -> None:
+    (tmp_path / "hypotheses.json").write_text(json.dumps({"hypotheses": [
+        {"id": "H7", "verdict": "REJECT", "best_strategy": "ucb_max",
+         "per_strategy": {"ucb_max": {"pooled_reduction": -0.03}, "successive_halving_max": {"pooled_reduction": -0.01}}}]}),
+        encoding="utf-8")
+    (tmp_path / "tables").mkdir()
+    (tmp_path / "tables" / "fidelity.csv").write_text(
+        "scope,budget_frac,strategy,n_models,kendall_tau,tau_ci_low,tau_ci_high,false_pass_rate\n"
+        "all,0.1,ucb1_mean,9,0.6,0.4,0.8,0.5\nimage,0.1,ucb1_mean,4,0.41,-0.1,0.9,0.5\n"
+        "image,0.1,round_robin,4,0.99,0.9,1.0,0.5\n", encoding="utf-8")
+    (tmp_path / "ablations").mkdir()
+    (tmp_path / "ablations" / "batch_size.csv").write_text(
+        "modality,batch_size,censored_frac,mean_auc\ntabular,8,0.23,0.95\n", encoding="utf-8")
+    tex = results_macros(tmp_path, tmp_path / "m.tex").read_text(encoding="utf-8")
+    for name, value in (("hypSevenHalving", "-0.01"), ("fidTenImage", "0.41"), ("fidTenImageLow", "-0.1"),
+                        ("ablBatchTabularEight", "0.95"), ("ablCensTabularEight", "0.23")):
+        assert f"\\newcommand{{\\{name}}}{{{value}}}" in tex, name
