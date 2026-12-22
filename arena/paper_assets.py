@@ -26,7 +26,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from arena.experiments import write_table
+from arena.experiments import load_units, write_table
 
 ARENA_TARGETS = [{"modality": "image", "dataset": "fashion_mnist", "model": "resnet18"},
                  {"modality": "tabular", "dataset": "adult", "model": "mlp"}]
@@ -214,10 +214,75 @@ def _macro(name: str, value: Any) -> str:
     if value is None or (isinstance(value, float) and not np.isfinite(value)):
         text = "--"
     elif isinstance(value, float):
-        text = f"{value:.3g}"
+        text = f"{value + 0.0:.3g}"  # + 0.0 turns -0.0 into 0
     else:
         text = str(value).replace("_", r"\_").replace("%", r"\%")
     return "\\newcommand{\\" + name + "}{" + text + "}\n"
+
+
+_NAMES = {"fashion_mnist": "Fashion", "cifar10": "Cifar", "gtsrb": "Gtsrb"}
+_SIZES = {8: "Eight", 32: "ThirtyTwo", 128: "OneTwentyEight"}
+
+
+def _breakdown_macros(run: Path, out: Path) -> list[str]:
+    """Per-dataset parts of the pooled hypothesis statistics and the ablation / tool numbers cited in the prose."""
+    lines: list[str] = []
+    if (run / "units").exists():
+        g: dict[str, dict[str, list[np.ndarray]]] = {}
+        for u in load_units(run):
+            for c in u.get("collect", []):
+                a = np.asarray(c["data"], float)
+                if a.size:
+                    g.setdefault(c["key"], {}).setdefault(u["spec"]["dataset"], []).append(a)
+
+        def mean(key: str, ds: str | None = None) -> np.ndarray:
+            """Mean over runs of the per-run means (the point estimate of the hierarchical bootstrap)."""
+            return np.mean([np.nanmean(a.reshape(len(a), -1), axis=0) for d, v in g[key].items() if ds in (None, d) for a in v], axis=0)
+
+        for mod in ("text", "image", "tabular"):
+            if f"h1|{mod}" in g:
+                lines.append(_macro("hOne" + mod.title(), float(mean(f"h1|{mod}")[0])))
+        if "h2|tabular" in g:
+            lines.append(_macro("hTwoTabular", round(float(mean("h2|tabular")[0]), 3)))
+        for ds, nm in _NAMES.items():
+            if ds in g.get("h2|image", {}):
+                lines.append(_macro("hTwo" + nm, round(float(mean("h2|image", ds)[0]), 3)))
+            if ds in g.get("h3", {}):
+                lines += [_macro(f"hThree{nm}{k}", round(float(v), 3))
+                          for k, v in zip(("Base", "Oblivious", "Adaptive"), mean("h3", ds))]
+        bandit = [u["extra"]["bandit"]["runs"] for u in load_units(run, "bandit")]
+        if bandit:
+            runs = [r for b in bandit for r in b]
+            lines += [_macro("hSixTargets", len(bandit)), _macro("hSixRuns", len(runs)),
+                      _macro("hSixCensUcb", sum(r["ucb_censored"] for r in runs)),
+                      _macro("hSixCensRr", sum(r["rr_censored"] for r in runs))]
+    gate = run / "tables" / "gate_errors.csv"
+    if gate.exists():
+        d = pd.read_csv(gate)
+        d = d[(d.scope == "all") & (d.budget_frac == 0.10) & (d.strategy != "round_robin")]
+        if len(d):
+            lines += [_macro("gateFalsePass", float(d.false_pass_rate.iloc[0])), _macro("gateRefHigh", int(d.n_ref_high.iloc[0]))]
+    abl = out / "ablations"
+    if (abl / "batch_size.csv").exists():
+        lines += [_macro(f"ablBatch{x.modality.title()}{_SIZES[x.batch_size]}", float(x.mean_auc))
+                  for x in pd.read_csv(abl / "batch_size.csv").itertuples() if x.batch_size in _SIZES]
+    if (abl / "eps_dimension.csv").exists():
+        lines += [_macro(f"ablEps{x.modality.title()}{'With' if x.arm_set == 'attack_x_epsilon' else 'Without'}", float(x.mean_auc))
+                  for x in pd.read_csv(abl / "eps_dimension.csv").itertuples()]
+    if (abl / "at_method.csv").exists():
+        lines += [_macro(f"ablAt{x.modality.title()}{'Rs' if x.method == 'fgsm_rs' else 'Pgd'}", float(x.pgd_robust_accuracy))
+                  for x in pd.read_csv(abl / "at_method.csv").itertuples()]
+    if (abl / "selfplay_rounds.csv").exists():
+        lines += [_macro(f"ablPlay{x.modality.title()}{_WORDS[str(x.rounds)]}", float(x.final_severity))
+                  for x in pd.read_csv(abl / "selfplay_rounds.csv").itertuples()]
+    if (out / "baselines" / "tool_comparison.csv").exists():
+        t = pd.read_csv(out / "baselines" / "tool_comparison.csv")
+        a, art = t[t.tool == "ARENA"], t[(t.tool == "ART-only") & t.worst_severity.notna()]
+        lines += [_macro("toolArenaFindings", int(a.n_findings.sum())), _macro("toolArenaValid", int(a.n_constraint_valid.sum())),
+                  _macro("toolArtModels", len(art)), _macro("toolArtWorst", float(art.worst_severity.max())),
+                  _macro("toolArtFindings", int(art.n_findings.sum())), _macro("toolArtValid", int(art.n_constraint_valid.sum())),
+                  _macro("toolArtValidSuccess", float(100 * art.worst_valid_success_rate.max()))]
+    return lines
 
 
 def results_macros(run: Path, out_tex: Path) -> Path:
@@ -261,6 +326,7 @@ def results_macros(run: Path, out_tex: Path) -> Path:
                 best = g.sort_values("kendall_tau", ascending=False).iloc[0]
                 lines += [_macro("fidTau" + name, best.kendall_tau), _macro("fidFalsePass" + name, best.false_pass_rate)]
         lines.append(_macro("fidModels", int(f.n_models.max()) if len(f) else None))
+    lines += _breakdown_macros(run, out_tex.parent)
     out_tex.parent.mkdir(parents=True, exist_ok=True)
     out_tex.write_text("".join(lines), encoding="utf-8")
     return out_tex

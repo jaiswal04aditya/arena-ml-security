@@ -46,3 +46,16 @@ def test_reproducibility_compare(tmp_path) -> None:
     assert cr.compare(tmp_path / "a", tmp_path / "b") == []
     (tmp_path / "b" / "tables" / "t.csv").write_text("y\n3\n", encoding="utf-8")
     assert cr.compare(tmp_path / "a", tmp_path / "b") == ["tables/t.csv: differs"]
+
+
+def test_breakdown_macros_report_the_parts_of_pooled_effects(tmp_path) -> None:
+    from arena.experiments import UnitStore
+
+    run = _hyp(tmp_path)
+    store = UnitStore(run)
+    for ds, rob in (("fashion_mnist", [0.1, 0.8, 0.7]), ("gtsrb", [0.0, 0.0, 0.0])):
+        spec = {"modality": "image", "dataset": ds, "model": "resnet18"}
+        store.save(UnitStore.key(spec, "fast", 0, "h3"), {
+            "spec": spec, "mode": "fast", "seed": 0, "block": "h3", "collect": [{"key": "h3", "seeds": [0], "data": [rob, rob]}]})
+    tex = results_macros(run, tmp_path / "m.tex").read_text(encoding="utf-8")
+    assert r"\newcommand{\hThreeFashionOblivious}{0.8}" in tex and r"\newcommand{\hThreeGtsrbAdaptive}{0}" in tex
