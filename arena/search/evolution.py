@@ -64,6 +64,11 @@ def compute_pareto_mask(rows: list[dict[str, Any]]) -> list[bool]:
     return is_pareto
 
 
+# Square never stops before its budget is spent, so live and fast runs cap it at the paper's fast
+# evasion budget (100 queries per attacked sample). The paper runner keeps the uncapped default.
+FAST_SQUARE_QUERIES = 100 * AttackBudget.n_samples
+
+
 class EvolutionaryDefenceSearch:
     """Evolve combinations of defences over clean accuracy, robust accuracy, and latency."""
 
@@ -74,12 +79,18 @@ class EvolutionaryDefenceSearch:
         seed: int = 42,
         attack_name: str | None = None,
         epsilon: float = 0.15,
+        square_queries: int = 10**6,
     ) -> None:
         self.population_size = max(3, int(population_size))
         self.generations = max(1, int(generations))
         self.seed = int(seed)
         self.attack_name = attack_name
         self.epsilon = float(epsilon)
+        self.square_queries = int(square_queries)
+
+    def _budget(self, attack_name: str) -> AttackBudget:
+        queries = self.square_queries if attack_name == "square" else 10**6
+        return AttackBudget(epsilon=self.epsilon, max_queries=queries, steps=10, seed=self.seed)
 
     def _default_attack(self, target: Target) -> str:
         if self.attack_name:
@@ -119,7 +130,7 @@ class EvolutionaryDefenceSearch:
         res = atk_to_run.run(
             defended,
             dataset,
-            AttackBudget(epsilon=self.epsilon, max_queries=10**6, steps=10, seed=self.seed),
+            self._budget(atk_to_run.name),
         )
         ca_def = float(clean_m["primary"])
         ra_def = float(res.robust_metric) if res.status == "ok" else ca_def
@@ -157,7 +168,7 @@ class EvolutionaryDefenceSearch:
         base_res = atk.run(
             base_target,
             dataset,
-            AttackBudget(epsilon=self.epsilon, max_queries=10**6, steps=10, seed=self.seed),
+            self._budget(attack_name),
         )
         ra_base = float(base_res.robust_metric) if base_res.status == "ok" else ca_base
 

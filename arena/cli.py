@@ -138,7 +138,7 @@ def cmd_defend(
     from arena.data import load_dataset
     from arena.models import train_model
     from arena.report.plots import plot_pareto_front
-    from arena.search import EvolutionaryDefenceSearch
+    from arena.search import FAST_SQUARE_QUERIES, EvolutionaryDefenceSearch
 
     _print_banner()
     mode = "full" if full else ("fast" if fast else None)
@@ -152,6 +152,7 @@ def cmd_defend(
         population_size=cfg.search.evo_population,
         generations=cfg.search.evo_generations,
         seed=s,
+        square_queries=FAST_SQUARE_QUERIES if cfg.mode == "fast" else 10**6,
     ).run(target, ds, device=device)
 
     plot_path = Path(cfg.output.reports_dir) / f"pareto_{cfg.data.name}_{cfg.model.name}_s{s}.png"

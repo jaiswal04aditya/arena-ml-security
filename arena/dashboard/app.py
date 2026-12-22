@@ -15,6 +15,7 @@ from arena.core.results_store import ResultsStore
 from arena.data import load_dataset
 from arena.models import train_model
 from arena.search import (
+    FAST_SQUARE_QUERIES,
     EvolutionaryDefenceSearch,
     UCBBanditSearch,
     default_arms_for_modality,
@@ -109,7 +110,9 @@ with tab_live:
             st.success(f"Bandit best: **{bandit_out['best_arm']}** -> severity **{bandit_out['best_severity']:.2f}/10**")
 
             st.write("Running Evolutionary Defence Search...")
-            evo_out = EvolutionaryDefenceSearch(population_size=4, generations=2, seed=42, epsilon=eps).run(
+            evo_out = EvolutionaryDefenceSearch(
+                population_size=4, generations=2, seed=42, epsilon=eps, square_queries=FAST_SQUARE_QUERIES
+            ).run(
                 target, dataset, device=device
             )
             df_evo = pd.DataFrame(evo_out["candidates"])

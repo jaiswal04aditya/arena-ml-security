@@ -15,7 +15,11 @@ from arena.search.bandit import (
     replay_benchmark,
     run_round_robin_baseline,
 )
-from arena.search.evolution import EvolutionaryDefenceSearch, compute_pareto_mask
+from arena.search.evolution import (
+    FAST_SQUARE_QUERIES,
+    EvolutionaryDefenceSearch,
+    compute_pareto_mask,
+)
 from arena.search.selfplay import run_selfplay_arena
 
 __all__ = [
@@ -25,6 +29,7 @@ __all__ = [
     "build_replay_table",
     "make_strategy",
     "replay_benchmark",
+    "FAST_SQUARE_QUERIES",
     "BanditArm",
     "EvolutionaryDefenceSearch",
     "UCBBanditSearch",

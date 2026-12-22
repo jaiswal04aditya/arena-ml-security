@@ -24,7 +24,7 @@ from arena.defences import compose_defences
 from arena.models import train_model
 from arena.report import generate_full_report
 from arena.scoring import compute_severity, meets_threshold
-from arena.search import EvolutionaryDefenceSearch, run_selfplay_arena
+from arena.search import FAST_SQUARE_QUERIES, EvolutionaryDefenceSearch, run_selfplay_arena
 
 
 def evaluate_attack_portfolio(
@@ -254,6 +254,7 @@ def run_defend_and_arena(cfg: ArenaConfig, seed: int | None = None) -> dict[str,
         generations=cfg.search.evo_generations,
         seed=s,
         epsilon=eps,
+        square_queries=FAST_SQUARE_QUERIES if cfg.mode == "fast" else 10**6,
     ).run(base_target, dataset, device=device)
 
     sp = run_selfplay_arena(
