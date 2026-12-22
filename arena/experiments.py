@@ -898,7 +898,7 @@ def export(out: Path, mode: str, seeds: list[int], units: list[dict[str, Any]],
         _family_outputs(out, fdf, pd.DataFrame([u["trigger_control"] for u in units if u.get("trigger_control")]))
     _maxbandit_outputs(out, units)
     summary.to_csv(out / "results_summary.csv", index=False)
-    (out / "results_summary.tex").write_text(summary.to_latex(index=False, float_format="%.3f", na_rep="--"), encoding="utf-8")
+    (out / "results_summary.tex").write_text(summary.to_latex(index=False, float_format="%.3f", na_rep="--", escape=True), encoding="utf-8")
     pd.DataFrame(sanity).to_csv(out / "defence_sanity.csv", index=False)
     pd.DataFrame([{"dataset": u["spec"]["dataset"], "model": u["spec"]["model"], "seed": u["seed"], "block": u["block"],
                    "seconds": u.get("seconds")} for u in units]).to_csv(out / "unit_timings.csv", index=False)
@@ -925,7 +925,7 @@ def write_table(df: pd.DataFrame, stem: Path, float_format: str = "%.3f") -> Non
     """CSV + LaTeX pair; the LaTeX is \\input by paper/main.tex, so numbers are never typed by hand."""
     stem.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(stem.with_suffix(".csv"), index=False)
-    stem.with_suffix(".tex").write_text(df.to_latex(index=False, float_format=float_format, na_rep="--"),
+    stem.with_suffix(".tex").write_text(df.to_latex(index=False, float_format=float_format, na_rep="--", escape=True),
                                         encoding="utf-8")
 
 

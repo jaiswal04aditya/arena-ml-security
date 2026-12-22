@@ -2,6 +2,7 @@
 % Appendix), then from paper/: pdflatex main && bibtex main && pdflatex main && pdflatex main.
 % Every number in a table or figure is \input/\includegraphics from ../outputs/paper_v2; none is typed.
 \documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc} % < and > in the generated tables
 \usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,url,cite}
 \usepackage[hidelinks]{hyperref}
 \newcommand{\todo}[1]{\textcolor{red}{[\textbf{TODO:} #1]}}

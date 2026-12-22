@@ -78,3 +78,13 @@ def test_macros_cover_h7_strategies_h8_modalities_and_batch_censoring(tmp_path) 
     for name, value in (("hypSevenHalving", "-0.01"), ("fidTenImage", "0.41"), ("fidTenImageLow", "-0.1"),
                         ("ablBatchTabularEight", "0.95"), ("ablCensTabularEight", "0.23")):
         assert f"\\newcommand{{\\{name}}}{{{value}}}" in tex, name
+
+
+def test_generated_tables_escape_latex_specials(tmp_path) -> None:
+    import pandas as pd
+
+    from arena.experiments import write_table
+
+    write_table(pd.DataFrame({"n_runs": [1], "strategy": ["ucb1_mean 95%"]}), tmp_path / "t")
+    tex = (tmp_path / "t.tex").read_text(encoding="utf-8")
+    assert r"n\_runs" in tex and r"ucb1\_mean 95\%" in tex and not re.search(r"(?<!\\)[_%]", tex)

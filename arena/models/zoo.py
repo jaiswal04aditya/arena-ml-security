@@ -127,6 +127,6 @@ def check_zoo(keys: list[str] | None = None, n_test: "int | None | dict[str, int
     out.mkdir(parents=True, exist_ok=True)
     df.to_csv(out / "clean_vs_published.csv", index=False)
     cols = [c for c in ("model", "arch", "dataset", "n_test", "clean_accuracy", "published_clean", "gap", "status") if c in df]
-    (out / "clean_vs_published.tex").write_text(df[cols].to_latex(index=False, float_format="%.4f", na_rep="--"),
+    (out / "clean_vs_published.tex").write_text(df[cols].to_latex(index=False, float_format="%.4f", na_rep="--", escape=True),
                                                encoding="utf-8")
     return df

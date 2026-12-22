@@ -141,7 +141,7 @@ def fidelity_rows(units: list[dict[str, Any]], strategies: list[str], seeds: tup
                 rows.append({"model_id": u["model_id"], "modality": mod, "budget_frac": f, "strategy": st,
                              "reference_severity": ref["severity"], "scan_severity": sev,
                              "reference_family": ref["worst_family"],
-                             "scan_family": max(set(fams), key=fams.count) if fams else None,
+                             "scan_family": max(fams, key=fams.count) if fams else None,  # tie: first seed (a set would be hash-ordered)
                              "reference_queries": ref["queries"], "reference_seconds": ref["seconds"],
                              "scan_seconds_est": f * ref["seconds"]})
     return pd.DataFrame(rows)
