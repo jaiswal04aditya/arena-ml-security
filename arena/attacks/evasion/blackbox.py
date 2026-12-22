@@ -8,8 +8,8 @@ cosine similarity threshold and max edited-word ratio.
 from __future__ import annotations
 
 import time
-from unittest.mock import patch
 from typing import Any
+from unittest.mock import patch
 
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
