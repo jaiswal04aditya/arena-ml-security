@@ -19,6 +19,7 @@ fixed attack suite? Does a cheap scan rank models like a full evaluation?
 ---
 
 ## Contents
+- [Project summary](#project-summary)
 - [Results so far](#results-so-far)
 - [Scope](#scope-what-can-it-evaluate)
 - [Install](#install)
@@ -30,7 +31,31 @@ fixed attack suite? Does a cheap scan rank models like a full evaluation?
 - [Repository layout](#repository-layout)
 - [Known limitations](#known-limitations)
 - [Testing](#testing)
+- [Paper and submission plan](#paper-and-submission-plan)
 - [Citation](#citation)
+
+## Project summary
+
+**Problem.** A classifier is usually released because its accuracy on clean test data is good. That says little about how it
+behaves when inputs are manipulated, noisy or drifting, or when its training data was poisoned. Studies of these threats use
+different models, budgets and metrics, so their results are hard to compare.
+
+**What ARENA does.** It tests image, tabular and text classifiers under one protocol. It runs four threat families (evasion,
+corruption, distribution shift, poisoning), keeps attacks realistic with data constraints, re-attacks every defence
+adaptively, and gives each finding a 0–10 severity score that a CI pipeline can act on.
+
+**What was studied.** Eight hypotheses were tested on 9 public datasets and 19 model–dataset pairs, 8 of them published
+checkpoints. The exploratory run took about 33 hours on a laptop CPU.
+
+**What was found so far.**
+- One hypothesis was accepted, four were rejected and three are inconclusive.
+- Bandit search needed no fewer queries than simply running a fixed attack suite.
+- A cheap scan misses real problems: at 10% of the reference budget it passed 6 of 9 high-severity targets.
+- Data constraints matter. On the same three tabular models, 0 of 5 findings from ART's default attacks respected them,
+  against 53 of 53 for ARENA.
+
+**What is next.** A confirmatory run on a GPU, a user study of the severity score, and submission of the paper
+(see [Paper and submission plan](#paper-and-submission-plan)).
 
 ## Results so far
 
@@ -261,6 +286,23 @@ configs/    notebooks/ (GPU run)    paper/ (LaTeX source)    scripts/    tests/ 
 ```
 
 Unit tests use explicit synthetic data so they run offline. The paper runner uses real data only.
+
+## Paper and submission plan
+
+The paper source is in [paper/](paper/) and the research design in [PAPER.md](PAPER.md). **The paper has not been submitted
+yet.** Dates below were checked on the official pages on 22 December 2026; check them again before submitting.
+
+| | Venue | Deadline | Format | Why |
+|---|---|---|---|---|
+| 1. Target | [SAFE-ML 2027](https://conf.researchr.org/home/icst-2027/safe-ml-2027), workshop at IEEE ICST 2027, San Sebastián, 17–21 May 2027 | **4 February 2027** (AoE) | IEEE, up to 8 pages plus references (short paper: 4) | About testing the security of ML systems; proceedings in the IEEE Digital Library |
+| 2. Backup | [SiMLA 2027](https://easychair.org/cfp/SiMLA27), workshop at ACNS 2027, Egham, UK, 28 June – 1 July 2027 | 19 February 2027 | Springer LNCS, up to 20 pages, anonymous | Covers adversarial ML, poisoning and security testing of ML |
+| 3. Full study | [TMLR](https://jmlr.org/tmlr/) (journal) | none (rolling) | TMLR template, anonymous | Judges whether the evidence supports the claims, so well-supported negative results can qualify; needs the GPU run first |
+
+The paper can be under review at only one of these at a time. [IEEE SaTML 2027](https://satml.org/call-for-papers/) closed on
+29 September 2026 and [ACM AISec 2026](https://aisec.cc/) is over; their next editions are later options for the full study.
+
+Before submission: finish the GPU run or label the results as exploratory, check the references marked `VERIFY`, and compile
+the paper to check its length.
 
 ## Citation
 

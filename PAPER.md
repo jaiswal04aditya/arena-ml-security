@@ -157,5 +157,5 @@ Empirical security-of-ML evaluations with an open artifact usually fit:
 - **ACM AISec** (workshop at CCS): a good first venue for a shorter version.
 - **NeurIPS Datasets & Benchmarks track**: if the framing leans on the cross-modality benchmark.
 
-Check each venue's current call for papers for the deadline, page limit and artifact-evaluation
-policy.
+The current target is **SAFE-ML 2027** (workshop at IEEE ICST, deadline 4 February 2027), because the 2027 SaTML deadline
+has passed. Deadlines, formats and the backup venues are in the README, under "Paper and submission plan".
