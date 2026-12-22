@@ -67,10 +67,10 @@ Every ARENA run goes through the same seven steps:
 | Family | What the attacker does | Attacks in ARENA | Needs |
 |---|---|---|---|
 | **Evasion, white-box** | Changes the input slightly, using the model's own gradients to find the most damaging direction | FGSM (one step), PGD (many small steps), BPDA+EOT (adaptive, beats preprocessing and random defences) | Gradients (PyTorch models) |
-| **Evasion, black-box** | Same goal, but can only see the output probabilities or label | Square (random square patches), HopSkipJump (walks along the decision boundary), transfer (attacks a copy and reuses the result), TextFooler-style and DeepWordBug-style for text | Queries only |
+| **Evasion, black-box** | Same goal, but can only see the output probabilities or label | Square (random square patches), HopSkipJump (walks along the decision boundary), transfer (attacks a copy and reuses the result), TextFooler, BAE and DeepWordBug for text (TextAttack recipes; simpler built-in versions if TextAttack is not installed) | Queries only |
 | **Corruption** | Nobody attacks; the world is just messy | Images: noise, brightness, contrast, cutout. Tabular: sensor noise, missing values. Text: typos, dropped words | Nothing |
 | **Distribution shift** | The model meets data from a slightly different source | CIFAR-10 → CIFAR-10.1, IMDb ↔ SST-2, older → newer rows for Bank and Fraud | A real shift set |
-| **Poisoning** | The attacker sneaks bad rows into the training data | Label flip (wrong labels) and backdoor (a hidden trigger) at 1%, 5% and 10% | A model ARENA can retrain |
+| **Poisoning** | The attacker sneaks bad rows into the training data | Label flip (wrong labels, 1–10% of the training rows) and backdoor (a hidden trigger, 0.01–5%) | A model ARENA can retrain |
 
 **Epsilon (ε)** is the attacker's strength limit. For images it is the largest change allowed
 per pixel: 8/255 means each pixel may move by at most about 3% of its range, which is invisible
@@ -107,8 +107,8 @@ robust accuracy 1.00, severity 0.0. **BPDA** (Backward Pass Differentiable Appro
 attacks through the defence by treating the broken step as if it were the identity when it
 computes gradients. **EOT** (Expectation over Transformation) averages over randomness. In our
 Fashion-MNIST self-play run, input preprocessing scored severity 0.0 against the naive attack and
-was broken again by BPDA. That is why ARENA always re-attacks with BPDA before it trusts a
-defence.
+2.0 against BPDA: a small weakness that the naive attack had missed. That is why ARENA re-attacks
+with BPDA before it trusts such a defence.
 
 ### 5.2 Pareto front and Trade-Off Index
 
@@ -132,6 +132,11 @@ best "average damage + exploration bonus". Arms that hurt the model get more bud
 are dropped early. The `arena benchmark-bandit` command compares this with a fixed round-robin
 suite. It counts the queries each needs before its recommended attack reaches 95% of the true
 worst case, and keeps it there.
+
+UCB1 looks for the attack with the best *average* damage. ARENA also has three strategies that look
+for the *largest* damage (UCB-max, threshold ascent, successive halving). In our exploratory laptop
+run, neither kind needed fewer queries than the fixed suite. With about a dozen arms, a fixed suite
+is a good default.
 
 ## 7. How a weakness is scored (ML-Severity, 0–10)
 
@@ -168,18 +173,24 @@ misses every fraud case.
 poisoning). Corruption and shift are tagged *non-adversarial robustness*.
 
 **Sensitivity check.** The weights 0.7 and 0.3 are a choice, so every report also varies them by
-±0.1 and reports Kendall τ: how much the ranking of findings changes. A τ near 1 means the
+±0.1 and ±0.2 and reports Kendall τ: how much the ranking of findings changes. A τ near 1 means the
 ranking does not depend on the exact weights.
 
-## 8. How the research results are decided (H1–H6)
+## 8. How the research results are decided (H1–H8)
 
-`arena reproduce --paper` tests six hypotheses fixed in advance (listed in `PAPER.md`). For each
+`arena reproduce --paper` tests eight hypotheses with decision rules fixed in advance (listed in
+`PAPER.md`, which also discloses that the H6 statistic was changed after a pilot run). For each
 one, ARENA computes an effect and a 95% confidence interval with a **hierarchical bootstrap**: it
 resamples whole runs (seeds), then the attacked samples inside each run. The verdict rule:
 
 - **ACCEPT** if the whole interval is on the hypothesised side of the threshold.
 - **REJECT** if the whole interval is on the other side.
 - **INCONCLUSIVE** if the interval crosses the threshold.
+
+H7 and H8 have their own registered rules, and a **Holm correction** accounts for testing several
+hypotheses at once. H8 asks a practical question: does a cheap scan rank models like a full
+evaluation? The current results are in `README.md`. They come from an exploratory laptop run and
+still have to be confirmed on a GPU.
 
 Every result row stores the config hash and the exact library versions, so anyone can check
 which code and settings produced it.
@@ -199,6 +210,14 @@ python -m venv .venv
 .venv\Scripts\arena --help
 ```
 
+For the paper's pretrained models and text attacks, also run:
+
+```powershell
+.venv\Scripts\python -m pip install -e ".[robustbench,textattack]" -c constraints.txt
+```
+
+Without them ARENA still works and lists the parts it skipped.
+
 The last command should list the commands and the design DECISIONS. On Linux, macOS or WSL2,
 use `.venv/bin/` instead of `.venv\Scripts\`. With Docker:
 `docker compose -f docker/docker-compose.yml up --build`, then open http://localhost:8501.
@@ -210,13 +229,14 @@ The examples below write `arena` for short. Either activate the environment firs
 
 | I want to… | Command | Time on a laptop CPU |
 |---|---|---|
-| See ARENA working, with no setup | `arena dashboard` | 8 s (tabular) to 40 s (image) per run |
+| See ARENA working, with no setup | `arena dashboard` | under 10 s (tabular), about a minute (image) |
 | Check one of my own tabular models, pass/fail | `arena scan --model … --data …` | under a minute |
 | Train a baseline from a config | `arena train --config … --fast` | seconds to minutes |
 | Attack it and get a severity report | `arena attack --config … --fast` | about 1–10 min |
 | Find the best defences | `arena defend --config … --fast` | minutes |
 | Run the full red-versus-blue arena | `arena arena --config … --fast` | about 10 min (image) |
-| Reproduce every paper result | `arena reproduce --paper --fast` | several hours: run overnight |
+| Reproduce the paper results | `arena reproduce --paper --fast --resume` | a day or more; can be stopped and resumed |
+| Run one ablation study | `arena ablate <name>` | minutes to hours |
 | Look at stored results | `arena show-results` | instant |
 | Check the device and library versions | `arena info` | instant |
 
@@ -351,12 +371,23 @@ setting produces a separate, traceable set of results.
 ## 14. Way 4: reproduce the paper
 
 ```powershell
-arena reproduce --paper --fast                    # everything, 3 seeds (several hours)
-arena reproduce --paper --only adult --seed 0     # quick smoke run on one dataset
-arena reproduce --paper --full                    # paper protocol (much longer)
+arena reproduce --paper --fast --resume --out outputs/paper_v2/fast
+arena paper-assets --run outputs/paper_v2/fast --out outputs/paper_v2
 ```
 
-Results go to `outputs/paper/`. Start with `RESULTS.md`: the baselines, the H1–H6 verdicts with
+The first command runs the experiments. On our laptop they took about 33 hours in total. Every
+finished unit is saved, so after an interruption the same command continues where it stopped. The
+second command builds the figures, tables and LaTeX numbers.
+
+For a quick trial on one model, use a separate folder:
+
+```powershell
+arena reproduce --paper --fast --out outputs/trial --only dataset=adult --only model=logreg --seed 0
+```
+
+For the full protocol on a GPU, open `notebooks/full_run_gpu.ipynb` in Colab or Kaggle.
+
+Results go to the `--out` folder. Start with `RESULTS.md`: the baselines, the H1–H8 verdicts with
 confidence intervals, and any runs that were skipped and why. Open `arena_analysis.ipynb` for
 the charts.
 
@@ -447,7 +478,7 @@ arena show-results --table selfplay_rounds
 | SSL or certificate errors when downloading | The Python certificate store is broken. Run `.venv\Scripts\python -m pip install --force-reinstall certifi` |
 | Image runs are slow | Expected on a CPU. Use `--fast` and `demo_fashion_mnist.yaml`. A GPU is used automatically if present |
 | Image accuracy is lower than published | CPU training schedules are short. The gap is reported in `results_summary.csv` |
-| Text attacks show 0% success | Known limitation: the TextFooler-style word list is small, so text severities are lower bounds |
+| Text attacks show 0% success | The built-in word list is small, so its severities are lower bounds. Install the `textattack` extra (Section 9) to use the published recipes |
 | The dashboard does not open | Open http://localhost:8501 yourself, or check that port 8501 is free |
 | `arena scan` fails on an image or text model | `scan` is for tabular pickles. Use the Python API (Section 15) or the dashboard |
 
