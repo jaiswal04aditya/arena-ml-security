@@ -75,3 +75,21 @@ def test_hopskipjump_not_applicable_on_randomised_targets() -> None:
     ok, reason = get_attack("hopskipjump").check_applicable(smooth, ds)
     assert not ok and "deterministic" in reason
     assert get_attack("hopskipjump").check_applicable(t, ds)[0]
+
+
+def test_hopskipjump_is_deterministic_for_a_seed() -> None:
+    """ART draws its starting points from an unseeded RandomState(); the adapter must seed it."""
+    from arena.attacks import AttackBudget, get_attack
+    from arena.core.config import DataConfig, ModelConfig
+    from arena.data import load_dataset
+    from arena.models import train_model
+
+    ds = load_dataset(DataConfig(name="adult", modality="tabular", max_train_samples=300, max_test_samples=100,
+                                 source="synthetic"), seed=0)
+    t = train_model(ds, ModelConfig(name="logreg"), seed=0)
+    real = np.random.RandomState
+    runs = [get_attack("hopskipjump").run(t, ds, AttackBudget(epsilon=0.3, max_queries=2000, seed=s, n_samples=10))
+            for s in (0, 0, 1)]
+    assert np.array_equal(runs[0].X_adv, runs[1].X_adv) and runs[0].queries_used == runs[1].queries_used
+    assert not np.array_equal(runs[0].X_adv, runs[2].X_adv)
+    assert np.random.RandomState is real  # patch undone

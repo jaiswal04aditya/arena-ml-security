@@ -8,6 +8,7 @@ cosine similarity threshold and max edited-word ratio.
 from __future__ import annotations
 
 import time
+from unittest.mock import patch
 from typing import Any
 
 import numpy as np
@@ -264,8 +265,10 @@ class HopSkipJumpAttack(Attack):
             clf, norm=np.inf, max_iter=max(1, per_sample // (max_eval + 25)), max_eval=max_eval,
             init_eval=min(max_eval, 25), init_size=50, verbose=False,
         )
-        np.random.seed(budget.seed)  # ART draws from the global NumPy RNG
-        X_hsj = to_x(attack.generate(Z.copy()))
+        np.random.seed(budget.seed)  # ART draws its steps from the global NumPy RNG ...
+        real = np.random.RandomState  # ... but its starting points from an unseeded RandomState(): seed those too
+        with patch.object(np.random, "RandomState", lambda *a: real(*(a or (np.random.randint(2**31 - 1),)))):
+            X_hsj = to_x(attack.generate(Z.copy()))
         delta = np.clip(X_hsj - X_orig, -eps_vec, eps_vec)
         X_adv, valid = _project(target, X_orig + delta, X_orig)
         return _eval_evasion(

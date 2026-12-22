@@ -198,7 +198,9 @@ per sample and split query costs evenly across samples. The H6 statistic (ratio 
 after a one-seed pilot in which the earlier mean of per-run ratios was dominated by one run; both are
 reported (H6 secondary statistics). TensorFlow conflicts with our pinned stack, so the Universal
 Sentence Encoder in TextFooler and BAE is replaced by TextAttack's SBERT encoder
-\cite{reimers2019sbert} with the same thresholds. \textbf{Construct.} ``Equal visibility'' across
+\cite{reimers2019sbert} with the same thresholds. In the exploratory run, ART's HopSkipJump drew its starting
+points from an unseeded generator, so units containing that attack are not bit-reproducible; the released code
+seeds it. \textbf{Construct.} ``Equal visibility'' across
 modalities is an operational choice of budgets; the severity weights are a design choice whose effect
 on rankings we report (weight sensitivity, Kendall $\tau$ and top-3 overlap). \textbf{External.}
 CPU-trained image models are under-trained relative to published figures; the gap is reported.

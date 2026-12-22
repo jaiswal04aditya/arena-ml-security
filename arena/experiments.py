@@ -87,6 +87,11 @@ DECISIONS (added after the interim export)
   Bank Marketing the ASR barely depended on the poisoning rate, so raw ASR overstates the poisoning.
   Registered statistics (H4) and severity still use raw ASR; the correction is reported next to them.
 
+* HopSkipJump reproducibility: ART draws HSJ starting points from an unseeded generator, so HSJ rows, and
+  the bandit / replay / fidelity units that contain an HSJ arm, of the laptop fast run are valid samples
+  but not bit-reproducible. The adapter now seeds it. Those units were NOT recomputed (most of the run's
+  cost); the confirmatory full run uses the seeded version. In the two-run check (Adult, logistic regression) nothing else differed.
+
 KNOWN LIMITATIONS (printed with the results): text attacks are lexicon-based TextFooler/
 DeepWordBug variants with TF-IDF similarity unless TextAttack is installed (see the `text_attack_impl`
 column), so text severities are lower bounds; CPU schedules under-train image models relative to
