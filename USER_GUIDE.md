@@ -292,6 +292,9 @@ start outputs\my_scan\report.html
 `--fail-on` takes `none | low | medium | high | critical`. The scan fails if no attack could run, or if any finding is in
 that band **or higher**. Use `none` to only report and never fail.
 
+Exit codes: **0** passed, **1** blocked by the gate, **2** the scan could not start (unknown `--fail-on` value, missing file
+or column, empty cells, text features). Labels can be any values the model was trained on, such as 0/1, 1/2 or yes/no.
+
 To run it in GitHub Actions, see `.github/workflows/arena-ci.yml`. It lints, runs the tests and
 then runs a fast scan. Upload `report.sarif` to show the findings in GitHub code scanning.
 

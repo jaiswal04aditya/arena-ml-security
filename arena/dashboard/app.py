@@ -67,15 +67,20 @@ with tab_live:
             if uploaded_model is not None and uploaded_csv is not None:
                 import tempfile
 
-                from arena.scanner import load_model_and_csv
+                from arena.scanner import ScanInputError, load_model_and_csv
 
-                with tempfile.NamedTemporaryFile(suffix=".pkl", delete=False) as mf:
-                    mf.write(uploaded_model.getvalue())
-                    mpath = mf.name
-                with tempfile.NamedTemporaryFile(suffix=".csv", delete=False) as df_f:
-                    df_f.write(uploaded_csv.getvalue())
-                    dpath = df_f.name
-                target, dataset = load_model_and_csv(mpath, dpath)
+                with tempfile.TemporaryDirectory() as tmp:  # removed again once both files are loaded
+                    mpath, dpath = Path(tmp) / "uploaded_model.pkl", Path(tmp) / "uploaded_data.csv"
+                    mpath.write_bytes(uploaded_model.getvalue())
+                    dpath.write_bytes(uploaded_csv.getvalue())
+                    try:
+                        target, dataset = load_model_and_csv(mpath, dpath)
+                    except ScanInputError as exc:
+                        st.error(str(exc))
+                        st.stop()
+            elif uploaded_model is not None or uploaded_csv is not None:
+                st.error("Upload both a model and a CSV file, or neither.")
+                st.stop()
             else:
                 # Small CPU-friendly subsets so the live run finishes in a few minutes.
                 n_tr = {"tabular": 3000, "image": 3000, "text": 3000}[modality]

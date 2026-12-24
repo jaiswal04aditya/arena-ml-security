@@ -30,6 +30,8 @@ def run_selfplay_arena(
     """
     if defence_schedule is None:
         defence_schedule = ["none", "input_preprocessing", "adversarial_training+randomized_smoothing"]
+        if base_target.metadata.get("frozen"):  # adversarial training would need retraining
+            defence_schedule[2] = "input_preprocessing+randomized_smoothing"
 
     round_records: list[dict[str, Any]] = []
     for r_idx in range(1, max(1, rounds) + 1):

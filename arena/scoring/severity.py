@@ -27,11 +27,18 @@ def score_to_band(score: float) -> str:
     return "critical"
 
 
+def normalize_threshold(threshold: str) -> str:
+    """Lower-case a gate threshold; an unknown one is an error, never a gate that lets everything pass."""
+    level = str(threshold).strip().lower()
+    if level not in BAND_ORDER:
+        raise ValueError(f"Unknown severity threshold '{threshold}'. Use one of: {', '.join(BAND_ORDER)}.")
+    return level
+
+
 def meets_threshold(band: str, threshold: str) -> bool:
     """Return True if `band` meets or exceeds `threshold` (e.g. 'high')."""
-    if threshold == "none":
-        return False
-    return BAND_ORDER.get(band.lower(), 0) >= BAND_ORDER.get(threshold.lower(), 99)
+    level = normalize_threshold(threshold)
+    return level != "none" and BAND_ORDER.get(band.lower(), 0) >= BAND_ORDER[level]
 
 
 @dataclass

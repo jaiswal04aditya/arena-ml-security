@@ -23,8 +23,24 @@ from arena.data import DatasetBundle, load_dataset
 from arena.defences import compose_defences
 from arena.models import train_model
 from arena.report import generate_full_report
-from arena.scoring import compute_severity, meets_threshold
+from arena.scoring import compute_severity, meets_threshold, normalize_threshold
 from arena.search import FAST_SQUARE_QUERIES, EvolutionaryDefenceSearch, run_selfplay_arena
+
+
+class ScanInputError(ValueError):
+    """The model or CSV given to a scan cannot be used; the message says what to change."""
+
+
+def config_epsilons(cfg: ArenaConfig) -> dict[str, list[float]]:
+    """Strengths the config sets per attack; attacks that set none keep the portfolio defaults."""
+    return {a.name: a.epsilons for a in cfg.attacks if "epsilons" in a.model_fields_set and a.epsilons}
+
+
+def search_epsilon(cfg: ArenaConfig) -> float:
+    """Defence-search and self-play budget: the config's, else the modality standard."""
+    if cfg.search.epsilon is not None:
+        return cfg.search.epsilon
+    return {"image": 8 / 255, "tabular": 0.3, "text": 0.2}[cfg.data.modality]
 
 
 def evaluate_attack_portfolio(
@@ -32,7 +48,7 @@ def evaluate_attack_portfolio(
     dataset: DatasetBundle,
     *,
     attacks: list[str] | None = None,
-    epsilons: list[float] | None = None,
+    epsilons: list[float] | dict[str, list[float]] | None = None,
     max_queries: int = 350,
     seed: int = 42,
     device: str = "cpu",
@@ -41,14 +57,18 @@ def evaluate_attack_portfolio(
     model_config: Any = None,
     n_samples: int = 60,
 ) -> list[dict[str, Any]]:
-    """Run all configured threats and return standardized finding dicts with severity scores."""
+    """Run all configured threats and return standardized finding dicts with severity scores.
+
+    `epsilons` is one list for every attack, or a dict of lists by attack name (others use defaults).
+    """
     names = attacks or default_attacks_for_modality(dataset.modality.value)
     findings: list[dict[str, Any]] = []
 
     for name in names:
         atk = get_attack(name)
-        if epsilons is not None:
-            eps_list = epsilons
+        eps_cfg = epsilons.get(name) if isinstance(epsilons, dict) else epsilons
+        if eps_cfg is not None:
+            eps_list = eps_cfg
         elif atk.family == "poisoning":
             eps_list = [0.01, 0.05, 0.10]
         elif atk.family == "shift":
@@ -179,7 +199,7 @@ def persist_findings(
     store.sync_all_parquet()
 
 
-def run_attack_pipeline(cfg: ArenaConfig, seed: int | None = None) -> dict[str, Any]:
+def run_attack_pipeline(cfg: ArenaConfig, seed: int | None = None, out_dir: str | Path | None = None) -> dict[str, Any]:
     """Train target (per config), run full threat portfolio, persist, and write report."""
     device = detect_device(cfg.device)
     s = cfg.seeds[0] if seed is None else seed
@@ -193,6 +213,8 @@ def run_attack_pipeline(cfg: ArenaConfig, seed: int | None = None) -> dict[str, 
         target,
         dataset,
         attacks=attack_names,
+        epsilons=config_epsilons(cfg),
+        n_samples=cfg.data.max_attack_samples,
         max_queries=min(cfg.search.query_budget, 400),
         seed=s,
         device=device,
@@ -200,6 +222,9 @@ def run_attack_pipeline(cfg: ArenaConfig, seed: int | None = None) -> dict[str, 
         exploitability_weight=cfg.scoring.exploitability_weight,
         model_config=cfg.model,
     )
+
+    for f in findings:  # lets `arena report` rebuild this report from the stored rows alone
+        f["details"] = {**f["details"], "report_metric": dataset.primary_metric, "report_clean": clean_m["primary"]}
 
     store = ResultsStore(cfg.output.db_path, cfg.output.parquet_dir)
     lib_versions = collect_library_versions()
@@ -216,7 +241,7 @@ def run_attack_pipeline(cfg: ArenaConfig, seed: int | None = None) -> dict[str, 
         lib_versions=lib_versions,
     )
 
-    report_dir = Path(cfg.output.reports_dir) / f"{cfg.data.name}_{cfg.model.name}_s{s}"
+    report_dir = Path(out_dir) if out_dir else Path(cfg.output.reports_dir) / f"{cfg.data.name}_{cfg.model.name}_s{s}"
     report = generate_full_report(
         out_dir=report_dir,
         model_name=cfg.model.name,
@@ -245,9 +270,7 @@ def run_defend_and_arena(cfg: ArenaConfig, seed: int | None = None) -> dict[str,
     set_global_seed(s)
     dataset = load_dataset(cfg.data, seed=s)
     base_target = train_model(dataset, cfg.model, seed=s, device=device)
-    eps = cfg.search.epsilon
-    if eps is None:
-        eps = {"image": 8 / 255, "tabular": 0.3, "text": 0.2}[dataset.modality.value]
+    eps = search_epsilon(cfg)
 
     evo = EvolutionaryDefenceSearch(
         population_size=cfg.search.evo_population,
@@ -316,9 +339,13 @@ def run_defend_and_arena(cfg: ArenaConfig, seed: int | None = None) -> dict[str,
         base_target,
         dataset,
         attacks=[a.name for a in cfg.attacks] if cfg.attacks else None,
+        epsilons=config_epsilons(cfg),
+        n_samples=cfg.data.max_attack_samples,
         max_queries=min(cfg.search.query_budget, 300),
         seed=s,
         device=device,
+        impact_weight=cfg.scoring.impact_weight,
+        exploitability_weight=cfg.scoring.exploitability_weight,
         model_config=cfg.model,
     )
     report_dir = Path(cfg.output.reports_dir) / f"arena_{cfg.data.name}_{cfg.model.name}_s{s}"
@@ -340,19 +367,64 @@ def run_defend_and_arena(cfg: ArenaConfig, seed: int | None = None) -> dict[str,
     return {"run_id": run_id, "evolution": evo, "selfplay": sp, "report": report}
 
 
+def _encode_labels(labels: pd.Series, model: Any) -> tuple[np.ndarray, int]:
+    """Map CSV labels to the model's output columns; return (y, number of classes)."""
+    if isinstance(model, Target):
+        classes: list[Any] = list(range(model.num_classes))
+    else:
+        known = getattr(model, "classes_", None)
+        classes = list(known) if known is not None else []
+    if not classes:  # the model does not say; labels must already be column numbers
+        if not pd.api.types.is_numeric_dtype(labels) or (labels < 0).any() or (labels % 1 != 0).any():
+            raise ScanInputError("This model does not list its classes, so the labels must be whole numbers from 0.")
+        return labels.to_numpy(dtype=int), int(max(2, labels.max() + 1))
+    index = {c: i for i, c in enumerate(classes)}
+    if not all(v in index for v in labels.unique()):  # e.g. the CSV reads 1 where the model has "1"
+        index = {str(c): i for i, c in enumerate(classes)}
+        labels = labels.astype(str)
+    unknown = sorted({str(v) for v in labels.unique() if v not in index})
+    if unknown:
+        raise ScanInputError(f"Label(s) {', '.join(unknown[:10])} are not among the model's classes "
+                             f"({', '.join(map(str, classes[:10]))}).")
+    return labels.map(index).to_numpy(dtype=int), max(2, len(classes))
+
+
 def load_model_and_csv(
     model_path: str | Path,
     data_path: str | Path,
     target_col: str | None = None,
 ) -> tuple[Target, DatasetBundle]:
-    """Load a pickled/joblib classifier and CSV dataset for CI scanning."""
-    df = pd.read_csv(data_path)
+    """Load a pickled/joblib classifier and CSV dataset for CI scanning.
+
+    Labels may be any values the model was trained on (0/1, 1/2, "yes"/"no"): they are mapped to the
+    position in the model's `classes_`. Raises `ScanInputError` when the inputs cannot be used.
+    """
+    for what, p in (("Model", model_path), ("Data", data_path)):
+        if not Path(p).is_file():
+            raise ScanInputError(f"{what} file not found: {p}")
+    try:
+        df = pd.read_csv(data_path)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ScanInputError(f"Cannot read {data_path} as CSV: {exc}") from exc
+    if len(df) < 2 or df.shape[1] < 2:
+        raise ScanInputError(f"{data_path} needs at least 2 rows, one feature column and a label column.")
     if target_col is None:
         target_col = "target" if "target" in df.columns else ("label" if "label" in df.columns else df.columns[-1])
-    y = df[target_col].to_numpy(dtype=int)
+    if target_col not in df.columns:
+        raise ScanInputError(f"Label column '{target_col}' is not in {data_path}. Columns: {', '.join(map(str, df.columns))}")
+    empty = [str(c) for c in df.columns if df[c].isna().any()]
+    if empty:
+        raise ScanInputError(f"Missing values in column(s) {', '.join(empty)}: fill or drop them before scanning.")
     feat_df = df.drop(columns=[target_col])
+    text_cols = [str(c) for c in feat_df.columns if not pd.api.types.is_numeric_dtype(feat_df[c])]
+    if text_cols:
+        raise ScanInputError(f"Non-numeric feature column(s) {', '.join(text_cols)}: encode them as numbers before scanning.")
     X = feat_df.to_numpy(dtype=np.float64)
-    n_classes = int(max(2, len(np.unique(y))))
+    try:
+        obj = joblib.load(model_path)
+    except Exception as exc:  # noqa: BLE001 - unpickling can raise anything
+        raise ScanInputError(f"Cannot load model {model_path}: {type(exc).__name__}: {exc}") from exc
+    y, n_classes = _encode_labels(df[target_col], obj)
     cmin = np.min(X, axis=0)
     cmax = np.max(X, axis=0)
     constraints = InputConstraints(clip_min=cmin, clip_max=cmax, feature_names=list(feat_df.columns))
@@ -371,7 +443,6 @@ def load_model_and_csv(
         metadata={"source": str(data_path)},
     )
 
-    obj = joblib.load(model_path)
     if isinstance(obj, Target):
         target = obj
         target.constraints = constraints
@@ -381,6 +452,7 @@ def load_model_and_csv(
             target = XGBoostTarget(obj, modality=Modality.TABULAR, num_classes=n_classes, constraints=constraints, name=Path(model_path).stem)
         else:
             target = SklearnTarget(obj, modality=Modality.TABULAR, num_classes=n_classes, constraints=constraints, name=Path(model_path).stem)
+        target.metadata["frozen"] = True  # its training recipe is unknown, so ARENA cannot retrain it
     return target, dataset
 
 
@@ -396,6 +468,7 @@ def run_ci_scan(
     seed: int = 42,
 ) -> dict[str, Any]:
     """Run CI security scan on a model+CSV and decide pass/fail exit status."""
+    fail_on = normalize_threshold(fail_on)
     set_global_seed(seed)
     target, dataset = load_model_and_csv(model_path, data_path, target_col=target_col)
     clean_m = evaluate_target(target, dataset.X_test, dataset.y_test, dataset.primary_metric)

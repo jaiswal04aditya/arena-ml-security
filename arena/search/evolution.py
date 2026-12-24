@@ -11,7 +11,7 @@ from arena.attacks import AttackBudget, get_attack
 from arena.core.runner import evaluate_target
 from arena.core.target import Modality, Target
 from arena.data.base import DatasetBundle
-from arena.defences import compose_defences
+from arena.defences import WRAPPER_DEFENCES, compose_defences
 from arena.scoring.tradeoff import compute_tradeoff_index
 
 
@@ -111,7 +111,7 @@ class EvolutionaryDefenceSearch:
         device: str,
     ) -> dict[str, Any]:
         key = "+".join(sorted(set(combo))) if combo else "none"
-        defended = compose_defences(combo, base_target, dataset, seed=self.seed, device=device)
+        defended = compose_defences(sorted(set(combo)), base_target, dataset, seed=self.seed, device=device)
 
         t0 = time.perf_counter()
         clean_m = evaluate_target(defended, dataset.X_test, dataset.y_test, dataset.primary_metric)
@@ -159,6 +159,8 @@ class EvolutionaryDefenceSearch:
         """Run evolutionary search and return all evaluated combos + Pareto front + recommendation."""
         rng = np.random.default_rng(self.seed)
         defence_pool = pool or available_defences_for_modality(dataset.modality)
+        if base_target.metadata.get("frozen"):  # cannot be retrained: only input/output wrappers apply
+            defence_pool = [d for d in defence_pool if d in WRAPPER_DEFENCES] or list(WRAPPER_DEFENCES)
         attack_name = self._default_attack(base_target)
 
         # Evaluate undefended baseline
