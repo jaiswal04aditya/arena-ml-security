@@ -21,7 +21,7 @@ These should already exist on the demo laptop:
 Only if one is missing, make it again. **The paper run takes more than a day**, so don't start it the night before:
 
 ```powershell
-.venv\Scripts\arena reproduce --paper --fast --resume --out outputs/paper_v2/fast      # about 33 h in total, resumable
+.venv\Scripts\arena reproduce --paper --fast --resume --out outputs/paper_v2/fast      # about 39 h in total, resumable
 .venv\Scripts\arena paper-assets --run outputs/paper_v2/fast --out outputs/paper_v2    # figures and tables
 .venv\Scripts\arena arena --config configs/demo_fashion_mnist.yaml --fast             # image arena report (~10 min)
 ```

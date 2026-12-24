@@ -375,7 +375,7 @@ arena reproduce --paper --fast --resume --out outputs/paper_v2/fast
 arena paper-assets --run outputs/paper_v2/fast --out outputs/paper_v2
 ```
 
-The first command runs the experiments. On our laptop they took about 33 hours in total. Every
+The first command runs the experiments. On our laptop they took about 39 hours in total. Every
 finished unit is saved, so after an interruption the same command continues where it stopped. The
 second command builds the figures, tables and LaTeX numbers.
 
