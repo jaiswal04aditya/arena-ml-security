@@ -14,6 +14,10 @@ Compared on the same models: threat families covered, findings, constraint-valid
 own `check_tabular_validity`, G3), worst ML-Severity, queries, wall-clock seconds, and whether the
 output is CI-usable (non-zero exit code on findings and/or SARIF).
 
+The ART rows here are context only, NOT a fair comparison: epsilon, samples and query budgets differ from
+ARENA's and a finding counts as valid only if every row is. `arena/constraint_study.py` compares ART and
+ARENA row by row on equal terms, and the paper cites that study instead.
+
 DECISIONS
 * "ART defaults" is taken literally: eps = 0.3 in raw feature units, clip values = the training
   min/max. That is what a user gets without writing constraint code; the point of G3 is to count how

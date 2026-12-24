@@ -1,0 +1,1 @@
+{"trigger_control": {"modality": "text", "dataset": "imdb", "model": "tfidf_logreg", "seed": 0, "trigger_only_asr": 0.13008130081300814}, "block": "trigger_control", "spec": {"modality": "text", "dataset": "imdb", "model": "tfidf_logreg", "n_tr": 5000, "n_te": 500}, "seed": 0, "mode": "fast", "seconds": 33.271}

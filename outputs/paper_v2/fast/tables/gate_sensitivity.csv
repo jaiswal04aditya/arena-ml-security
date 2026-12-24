@@ -1,0 +1,21 @@
+weight,value,band,n_runs,fail_default,fail_changed,pass_to_fail,fail_to_pass,flipped_frac,models_flipped
+w_I,0.5,high,49,13,13,0,0,0.0,
+w_I,0.5,medium,49,25,49,24,0,0.4897959183673469,adult/logreg; adult/mlp; adult/xgboost; bank_marketing/mlp; bank_marketing/rf
+w_I,0.6,high,49,13,13,0,0,0.0,
+w_I,0.6,medium,49,25,35,10,0,0.20408163265306123,adult/xgboost; bank_marketing/mlp; bank_marketing/rf
+w_I,0.8,high,49,13,13,1,1,0.04081632653061224,ag_news/tfidf_logreg; cifar10/zoo:rb_sehwag2021_r18
+w_I,0.8,medium,49,25,24,0,1,0.02040816326530612,bank_marketing/rf
+w_I,0.9,high,49,13,13,1,1,0.04081632653061224,ag_news/tfidf_logreg; cifar10/zoo:rb_sehwag2021_r18
+w_I,0.9,medium,49,25,22,0,3,0.061224489795918366,ag_news/zoo:ta_bert_ag_news; ag_news/zoo:ta_distilbert_ag_news; bank_marketing/rf
+w_K,0.133,high,49,13,14,1,0,0.02040816326530612,cifar10/zoo:rb_sehwag2021_r18
+w_K,0.133,medium,49,25,25,0,0,0.0,
+w_K,0.533,high,49,13,13,0,0,0.0,
+w_K,0.533,medium,49,25,25,0,0,0.0,
+w_C,0.133,high,49,13,13,0,0,0.0,
+w_C,0.133,medium,49,25,25,0,0,0.0,
+w_C,0.533,high,49,13,13,1,1,0.04081632653061224,ag_news/tfidf_logreg; cifar10/zoo:rb_sehwag2021_r18
+w_C,0.533,medium,49,25,25,0,0,0.0,
+w_V,0.133,high,49,13,12,0,1,0.02040816326530612,ag_news/tfidf_logreg
+w_V,0.133,medium,49,25,24,0,1,0.02040816326530612,bank_marketing/rf
+w_V,0.533,high,49,13,14,1,0,0.02040816326530612,cifar10/zoo:rb_sehwag2021_r18
+w_V,0.533,medium,49,25,25,0,0,0.0,

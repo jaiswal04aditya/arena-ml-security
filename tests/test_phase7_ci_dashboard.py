@@ -59,3 +59,11 @@ def test_ci_scan_weak_fails_and_hardened_passes(tmp_path: Path) -> None:
         ],
     )
     assert cli_pass.exit_code == 0
+
+
+def test_ci_scan_without_any_runnable_attack_fails_closed(tmp_path: Path) -> None:
+    demo = make_ci_demo_artifacts(tmp_path / "ci_demo")
+    kw = {"model_path": demo["hardened_model"], "data_path": demo["data"], "attacks": ["fgsm", "pgd"]}  # a forest has no gradients
+    res = run_ci_scan(**kw, out_dir=tmp_path / "a", fail_on="high")
+    assert res["n_attacks_run"] == 0 and not res["passed"]
+    assert run_ci_scan(**kw, out_dir=tmp_path / "b", fail_on="none")["passed"]  # "none" still means report only

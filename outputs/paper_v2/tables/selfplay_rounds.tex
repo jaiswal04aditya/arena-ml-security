@@ -1,0 +1,16 @@
+\begin{tabular}{llrlrrr}
+\toprule
+dataset & model & round\_num & defence\_name & adaptive & mean & std \\
+\midrule
+adult & mlp & 1 & none & False & 2.720 & 0.292 \\
+adult & mlp & 2 & input\_preprocessing & False & 0.000 & 0.000 \\
+adult & mlp & 2 & input\_preprocessing & True & 0.640 & 1.109 \\
+adult & mlp & 3 & adversarial\_training+randomized\_smoothing & False & 0.000 & 0.000 \\
+adult & mlp & 3 & adversarial\_training+randomized\_smoothing & True & 0.640 & 1.109 \\
+fashion\_mnist & resnet18 & 1 & none & False & 6.377 & 0.818 \\
+fashion\_mnist & resnet18 & 2 & input\_preprocessing & False & 0.000 & 0.000 \\
+fashion\_mnist & resnet18 & 2 & input\_preprocessing & True & 2.150 & 0.120 \\
+fashion\_mnist & resnet18 & 3 & adversarial\_training+randomized\_smoothing & False & 0.000 & 0.000 \\
+fashion\_mnist & resnet18 & 3 & adversarial\_training+randomized\_smoothing & True & 0.000 & 0.000 \\
+\bottomrule
+\end{tabular}

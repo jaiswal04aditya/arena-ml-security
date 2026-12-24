@@ -1,0 +1,17 @@
+\begin{tabular}{lllrrrrrrlr}
+\toprule
+modality & dataset & model & median\_min\_rate & n\_seeds & n\_censored & max\_rate\_tested & trigger\_only\_asr & median\_min\_rate\_gain & display & asr\_threshold \\
+\midrule
+tabular & adult & logreg & 0.0001 & 5 & 0 & 0.0500 & 0.4435 & 0.0005 & 0.0001 & 0.5000 \\
+tabular & adult & mlp & 0.0001 & 5 & 0 & 0.0500 & 0.6167 & 0.0010 & 0.0001 & 0.5000 \\
+tabular & bank\_marketing & mlp & 0.0001 & 5 & 0 & 0.0500 & 0.6925 & 0.0500 & 0.0001 & 0.5000 \\
+tabular & bank\_marketing & rf & 0.0001 & 5 & 0 & 0.0500 & 0.6836 & inf & 0.0001 & 0.5000 \\
+tabular & adult & xgboost & 0.0005 & 5 & 0 & 0.0500 & 0.3874 & 0.0010 & 0.0005 & 0.5000 \\
+tabular & credit\_fraud & xgboost & 0.0050 & 5 & 0 & 0.0500 & 0.0500 & 0.0050 & 0.005 & 0.5000 \\
+image & cifar10 & resnet18 & 0.0500 & 1 & 0 & 0.0500 & 0.0300 & 0.0500 & 0.05 & 0.5000 \\
+image & fashion\_mnist & resnet18 & 0.0500 & 3 & 0 & 0.0500 & 0.0123 & 0.0500 & 0.05 & 0.5000 \\
+image & gtsrb & resnet18 & 0.0500 & 1 & 0 & 0.0500 & 0.0000 & 0.0500 & 0.05 & 0.5000 \\
+text & ag\_news & tfidf\_logreg & 0.0500 & 3 & 0 & 0.0500 & 0.0243 & 0.0500 & 0.05 & 0.5000 \\
+text & imdb & tfidf\_logreg & 0.0500 & 3 & 0 & 0.0500 & 0.1301 & 0.0500 & 0.05 & 0.5000 \\
+\bottomrule
+\end{tabular}

@@ -1,0 +1,9 @@
+model,checkpoint,modality,dataset,arch,published_clean,published_source,status,n_test,clean_accuracy,gap,sampling_se,seconds
+rb_standard,Standard,image,cifar10,WideResNet-28-10,0.9478,RobustBench model_info/cifar10/Linf/Standard.json,ok,10000,0.9478,0.0,0.0022,321.6
+rb_wong2020fast,Wong2020Fast,image,cifar10,PreActResNet-18,0.8334,RobustBench model_info/cifar10/Linf/Wong2020Fast.json,ok,10000,0.8334,0.0,0.0037,42.4
+rb_sehwag2021_r18,Sehwag2021Proxy_R18,image,cifar10,ResNet-18,0.8459,RobustBench model_info/cifar10/Linf/Sehwag2021Proxy_R18.json,ok,10000,0.8459,0.0,0.0036,42.6
+ta_bert_imdb,textattack/bert-base-uncased-imdb,text,imdb,BERT-base,0.89088,model card README.md,ok,1000,0.887,-0.0039,0.01,86.0
+ta_distilbert_imdb,textattack/distilbert-base-uncased-imdb,text,imdb,DistilBERT,0.88,model card README.md,ok,1000,0.87,-0.01,0.0106,44.2
+ta_bert_sst2,textattack/bert-base-uncased-SST-2,text,sst2,BERT-base,0.92431,eval_results_sst-2.txt,ok,872,0.9243,0.0,0.009,30.3
+ta_bert_ag_news,textattack/bert-base-uncased-ag-news,text,ag_news,BERT-base,0.95145,model card README.md,ok,1000,0.958,0.0065,0.0063,64.7
+ta_distilbert_ag_news,textattack/distilbert-base-uncased-ag-news,text,ag_news,DistilBERT,0.94789,model card README.md,ok,1000,0.95,0.0021,0.0069,31.7

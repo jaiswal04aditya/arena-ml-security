@@ -1,0 +1,11 @@
+dataset,model,round_num,defence_name,adaptive,mean,std
+adult,mlp,1,none,False,2.72,0.2920616373302044
+adult,mlp,2,input_preprocessing,False,0.0,0.0
+adult,mlp,2,input_preprocessing,True,0.64,1.1085125168440813
+adult,mlp,3,adversarial_training+randomized_smoothing,False,0.0,0.0
+adult,mlp,3,adversarial_training+randomized_smoothing,True,0.64,1.1085125168440813
+fashion_mnist,resnet18,1,none,False,6.376666666666666,0.8177000264970857
+fashion_mnist,resnet18,2,input_preprocessing,False,0.0,0.0
+fashion_mnist,resnet18,2,input_preprocessing,True,2.15,0.1200000000000001
+fashion_mnist,resnet18,3,adversarial_training+randomized_smoothing,False,0.0,0.0
+fashion_mnist,resnet18,3,adversarial_training+randomized_smoothing,True,0.0,0.0

@@ -208,7 +208,7 @@ def plot_fidelity(summary: Any, out_stem: str | Path) -> list[Path]:
         k += 1
     ax.axhline(0.7, color="grey", linestyle=":", linewidth=0.8)
     ax.set_xscale("log")
-    ax.set_xlim(0.007, 0.35)
+    ax.set_xlim(0.007, 1.6)
     if k == 0:
         ax.text(0.03, 0.5, "tau undefined (too few models)", fontsize=7)
     ax.set_xlabel("scan budget (fraction of reference queries)")

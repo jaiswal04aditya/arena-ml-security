@@ -229,6 +229,46 @@ def weight_sensitivity(findings: Any, deltas: tuple[float, ...] = (0.1, 0.2), ba
     return pd.DataFrame(rows)
 
 
+def gate_sensitivity(findings: Any, impact_weights: tuple[float, ...] = (0.5, 0.6, 0.7, 0.8, 0.9), delta: float = 0.2,
+                     bands: tuple[str, ...] = ("high", "medium")) -> Any:
+    """Do release decisions change when the severity weights change? (secondary, post hoc)
+
+    Each model run is failed if its worst test-time finding reaches the band under the default weights and
+    again under the changed weights; band limits stay fixed. `w_I` varies with K, C, V equal; `w_K`, `w_C`
+    and `w_V` move by +/- delta inside E at the default w_I.
+    """
+    import pandas as pd
+
+    from arena.scoring.severity import BAND_FLOOR
+
+    f = findings[(findings["status"] == "ok") & (findings["family"] != "poisoning")]
+    imp, kcv = f["impact"].astype(float).to_numpy(), f[["k_score", "c_score", "v_score"]].astype(float).to_numpy()
+    runs = [f[c] for c in ("modality", "dataset", "model", "seed")]
+
+    def worst(w_i: float, w: Any) -> Any:
+        s = np.where(imp > 0, np.round(np.clip(10 * (w_i * imp + (1 - w_i) * (kcv @ np.asarray(w))), 0, 10), 2), 0.0)
+        return pd.Series(s, index=f.index).groupby(runs).max()
+
+    eq = np.full(3, 1 / 3)
+    settings = [("w_I", w, w, eq) for w in impact_weights if w != 0.7]
+    for j, name in enumerate(("w_K", "w_C", "w_V")):
+        for sign in (-1, 1):
+            w = np.full(3, (1 - (1 / 3 + sign * delta)) / 2)
+            w[j] = 1 / 3 + sign * delta
+            settings.append((name, round(float(w[j]), 3), 0.7, w))
+    base, rows = worst(0.7, eq), []
+    for name, value, w_i, w in settings:
+        new = worst(w_i, w)
+        for band in bands:
+            cut = BAND_FLOOR[band]
+            b, n = base >= cut, new >= cut
+            changed = sorted({"/".join(k[1:3]) for k in base.index[(b != n).to_numpy()]})
+            rows.append({"weight": name, "value": value, "band": band, "n_runs": len(base), "fail_default": int(b.sum()),
+                         "fail_changed": int(n.sum()), "pass_to_fail": int((~b & n).sum()), "fail_to_pass": int((b & ~n).sum()),
+                         "flipped_frac": float((b != n).mean()), "models_flipped": "; ".join(changed)})
+    return pd.DataFrame(rows)
+
+
 # ---- Phase F: multiplicity, p-values, effect sizes ------------------------------------------------
 def holm(pvals: dict[str, float], alpha: float = 0.05) -> dict[str, dict[str, Any]]:
     """Holm-Bonferroni step-down (Holm, 1979). NaN p-values are excluded from the family.

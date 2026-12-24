@@ -1,0 +1,1 @@
+{"trigger_control": {"modality": "tabular", "dataset": "adult", "model": "xgboost", "seed": 4, "trigger_only_asr": 0.39748953974895396}, "block": "trigger_control", "spec": {"modality": "tabular", "dataset": "adult", "model": "xgboost", "n_tr": 20000, "n_te": 1000, "epochs": 20, "lr": 0.001, "bs": 128}, "seed": 4, "mode": "fast", "seconds": 2.796}

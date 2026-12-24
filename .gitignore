@@ -13,7 +13,22 @@ htmlcov/
 artifacts/
 mlruns/
 data_cache/
-outputs/
+# results of the paper runs are tracked; every other output is local
+outputs/*
+!outputs/paper_v2/
+outputs/paper_v2/*
+!outputs/paper_v2/tables/
+!outputs/paper_v2/figures/
+!outputs/paper_v2/*.tex
+!outputs/paper_v2/fast/
+!outputs/paper_v2/full/
+!outputs/paper_v2/ablations/
+!outputs/paper_v2/baselines/
+outputs/paper_v2/baselines/*
+!outputs/paper_v2/baselines/tool_comparison.*
+# row-level tables: the .csv is enough
+outputs/paper_v2/*/tables/*_rows.tex
+outputs/paper_v2/*/tables/gate_scans.tex
 *.db
 *.sqlite
 *.sqlite3
@@ -25,4 +40,4 @@ outputs/
 .env
 .ipynb_checkpoints/
 review1/
-.venv-baselines/
+.venv-*/

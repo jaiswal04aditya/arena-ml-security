@@ -93,3 +93,47 @@ def test_hopskipjump_is_deterministic_for_a_seed() -> None:
     assert np.array_equal(runs[0].X_adv, runs[1].X_adv) and runs[0].queries_used == runs[1].queries_used
     assert not np.array_equal(runs[0].X_adv, runs[2].X_adv)
     assert np.random.RandomState is real  # patch undone
+
+
+def _unit(ref_severity: float, ref_queries: float, costs: tuple[float, float], modality: str = "image", name: str = "d/m") -> dict:
+    t = _table()
+    for a, c in zip(t["arms"], costs):
+        a["cost_per_sample"] = c
+    return {"model_id": f"{name}/s0", "spec": {"modality": modality},
+            "extra": {"fidelity": {"reference": {"severity": ref_severity, "queries": ref_queries}, "table": t}}}
+
+
+def test_gate_breakdown_separates_no_result_from_pass() -> None:
+    from arena.fidelity import gate_breakdown, gate_rows
+
+    # 10% of 1,000 = 100 queries: the cheap arm costs 32 per pull, the expensive one 3,200 and never fits
+    rows = gate_rows([_unit(9.0, 1000, (100.0, 1.0))], ["round_robin_max"], seeds=tuple(range(8)))
+    g = gate_breakdown(rows, bands=("medium",), n_boot=50).set_index(["scope", "budget_frac", "policy"])
+    raw, fitted = g.loc[("image", 0.10, "as_run")], g.loc[("image", 0.10, "fitted")]
+    assert 0 < raw.no_result < 8 and raw.no_result == raw.fn  # scans that never ran are what the old scoring called a pass
+    assert raw.false_pass_rate > 0 and raw.false_pass_rate_if_ran == 0.0
+    assert fitted.no_result == 0 and fitted.recall == 1.0 and fitted.precision == 1.0
+    assert g.loc[("image", 0.01, "fitted")].no_result == 8  # 10 queries: nothing fits, and it says so
+
+
+def test_gate_breakdown_confusion_counts() -> None:
+    from arena.fidelity import gate_breakdown
+
+    rows = pd.DataFrame({"model_id": list("abcd"), "base_model": list("abcd"), "modality": "text", "budget_frac": 0.1, "strategy": "s",
+                         "policy": "as_run", "reference_severity": [9, 8, 2, 1], "scan_severity": [8, 3, 7.5, 0], "ran": [True, True, True, False]})
+    r = gate_breakdown(rows, bands=("high",), n_boot=50).set_index("scope").loc["text"]
+    assert (r.tp, r.fn, r.fp, r.tn, r.no_result) == (1, 1, 1, 1, 1)
+    assert r.precision == r.recall == r.false_pass_rate == r.false_fail_rate == 0.5
+
+
+def test_gate_sensitivity_reports_flipped_decisions() -> None:
+    from arena.scoring.sensitivity import gate_sensitivity
+
+    f = pd.DataFrame({"status": "ok", "family": ["evasion", "evasion", "poisoning"], "modality": "image", "dataset": "d", "model": ["a", "b", "b"],
+                      "seed": 0, "impact": [0.7, 1.0, 1.0], "k_score": 0.5, "c_score": 0.5, "v_score": 0.5})
+    g = gate_sensitivity(f)
+    # a scores 6.4 by default and 6.0 at w_I = 0.5; b scores 8.5: neither decision moves at the high band
+    assert g[g.band == "high"].flipped_frac.max() == 0 and set(g.n_runs) == {2}
+    f.loc[0, "impact"] = 0.8  # 7.1 by default, 6.5 at w_I = 0.5
+    h = gate_sensitivity(f).set_index(["weight", "value", "band"])
+    assert h.loc[("w_I", 0.5, "high")].fail_to_pass == 1 and h.loc[("w_I", 0.5, "high")].models_flipped == "d/a"

@@ -1,0 +1,11 @@
+H,claim,verdict,verdict (Holm),effect,CI low,CI high,threshold,p,p (Holm),n
+H1,Text models have the highest evasion severity,ACCEPT,ACCEPT,2.5634,0.9661,4.0103,> 0.0,0.0,0.0,3.0
+H2,Adversarial training costs images more clean accuracy than tabular MLPs,INCONCLUSIVE,INCONCLUSIVE,0.1222,-0.0012,0.336,> 0.0,0.0315,0.252,3.0
+H3,Preprocessing loses most of its benefit under adaptive attack,REJECT,REJECT,0.8507,0.6621,0.9213,< 0.5,0.9915,1.0,3.0
+H4,Defences do not transfer between evasion and poisoning,INCONCLUSIVE,INCONCLUSIVE,0.1348,0.0016,0.3267,< 0.2,0.204,1.0,5.0
+H5a,Boosted trees resist small budgets better than an MLP,REJECT,REJECT,-0.049,-0.085,-0.017,> 0.0,1.0,1.0,5.0
+H5b,Boosted trees fall to constraint-aware attacks,REJECT,REJECT,0.185,0.147,0.229,> 0.5,1.0,1.0,5.0
+H6,UCB1 needs 40% fewer queries than a fixed suite (live),REJECT,REJECT,-0.0839,-0.5542,0.1202,> 0.4,1.0,1.0,5.0
+H7,A max-seeking bandit needs fewer queries than UCB1 (offline replay),REJECT,REJECT,-0.0258,-0.3773,0.3299,> 0 and Holm p < 0.05,1.0,1.0,5.0
+H8,A 10% scan ranks targets like the reference (Kendall tau),INCONCLUSIVE,INCONCLUSIVE,0.5982,0.4291,0.7718,> 0.7 (CI lower bound),0.8795,1.0,37.0
+H8 (full run),A 10% scan ranks targets like the reference (Kendall tau),REJECT,REJECT,0.6091,0.5152,0.6991,> 0.7 (CI lower bound),0.9755,0.9755,165.0

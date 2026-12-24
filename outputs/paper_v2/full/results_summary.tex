@@ -1,0 +1,25 @@
+\begin{tabular}{lllllrrrrrrlr}
+\toprule
+modality & dataset & model & source & primary\_metric & clean\_mean & clean\_std & balanced\_accuracy & majority\_baseline & n\_seeds & published & published\_source & gap\_to\_published \\
+\midrule
+image & cifar10 & resnet18 & torchvision-cifar10 & accuracy & 0.789 & 0.012 & 0.789 & 0.100 & 5 & 0.930 & VERIFY: standard full-schedule ResNet-18 on CIFAR-10 (>=0.93) & -0.141 \\
+image & cifar10 & zoo:rb\_sehwag2021\_r18 & torchvision-cifar10 & accuracy & 0.846 & 0.000 & 0.846 & 0.100 & 5 & 0.846 & RobustBench model\_info/cifar10/Linf/Sehwag2021Proxy\_R18.json & 0.000 \\
+image & cifar10 & zoo:rb\_standard & torchvision-cifar10 & accuracy & 0.948 & 0.000 & 0.948 & 0.100 & 5 & 0.948 & RobustBench model\_info/cifar10/Linf/Standard.json & -0.000 \\
+image & cifar10 & zoo:rb\_wong2020fast & torchvision-cifar10 & accuracy & 0.833 & 0.000 & 0.833 & 0.100 & 5 & 0.833 & RobustBench model\_info/cifar10/Linf/Wong2020Fast.json & -0.000 \\
+image & fashion\_mnist & resnet18 & torchvision-fashion\_mnist & accuracy & 0.915 & 0.004 & 0.915 & 0.100 & 5 & 0.930 & VERIFY: Xiao et al. 2017 benchmark, deep CNN baselines \textasciitilde 0.93 & -0.015 \\
+image & gtsrb & resnet18 & torchvision-gtsrb & macro\_f1 & 0.944 & 0.019 & 0.943 & 0.003 & 5 & -- & none comparable & -- \\
+tabular & adult & logreg & openml-\{'name': 'adult', 'version': 2\} & accuracy & 0.853 & 0.000 & 0.767 & 0.761 & 10 & 0.850 & VERIFY: typical Adult LR accuracy (e.g. Kohavi 1996 reports 84-86\% for standard learners) & 0.003 \\
+tabular & adult & mlp & openml-\{'name': 'adult', 'version': 2\} & accuracy & 0.853 & 0.002 & 0.770 & 0.761 & 10 & 0.850 & VERIFY: Gorishniy et al. 2021, MLP on Adult & 0.003 \\
+tabular & adult & xgboost & openml-\{'name': 'adult', 'version': 2\} & accuracy & 0.872 & 0.001 & 0.798 & 0.761 & 10 & 0.870 & VERIFY: Gorishniy et al. 2021 (Revisiting DL for tabular data), XGBoost on Adult & 0.002 \\
+tabular & bank\_marketing & mlp & openml-\{'data\_id': 1461\} & macro\_f1 & 0.613 & 0.004 & 0.597 & 0.483 & 10 & -- & none comparable & -- \\
+tabular & bank\_marketing & rf & openml-\{'data\_id': 1461\} & macro\_f1 & 0.616 & 0.004 & 0.596 & 0.483 & 10 & -- & none comparable & -- \\
+tabular & credit\_fraud & xgboost & openml-\{'data\_id': 1597\} & macro\_f1 & 0.948 & 0.016 & 0.966 & 0.495 & 10 & -- & none comparable & -- \\
+text & ag\_news & tfidf\_logreg & huggingface-fancyzhx/ag\_news & accuracy & 0.879 & 0.000 & 0.879 & 0.245 & 5 & 0.920 & VERIFY: Zhang et al. 2015, BoW TF-IDF + multinomial LR 0.9236 & -0.041 \\
+text & ag\_news & zoo:ta\_bert\_ag\_news & huggingface-fancyzhx/ag\_news & accuracy & 0.958 & 0.000 & 0.957 & 0.293 & 5 & 0.951 & model card README.md & 0.007 \\
+text & ag\_news & zoo:ta\_distilbert\_ag\_news & huggingface-fancyzhx/ag\_news & accuracy & 0.950 & 0.000 & 0.949 & 0.293 & 5 & 0.948 & model card README.md & 0.002 \\
+text & imdb & tfidf\_logreg & huggingface-stanfordnlp/imdb & accuracy & 0.888 & 0.000 & 0.888 & 0.499 & 5 & 0.890 & VERIFY: Maas et al. 2011 bag-of-words baselines \textasciitilde 0.88-0.89 & -0.002 \\
+text & imdb & zoo:ta\_bert\_imdb & huggingface-stanfordnlp/imdb & accuracy & 0.887 & 0.000 & 0.887 & 0.475 & 5 & 0.891 & model card README.md & -0.004 \\
+text & imdb & zoo:ta\_distilbert\_imdb & huggingface-stanfordnlp/imdb & accuracy & 0.870 & 0.000 & 0.870 & 0.475 & 5 & 0.880 & model card README.md & -0.010 \\
+text & sst2 & zoo:ta\_bert\_sst2 & huggingface-stanfordnlp/sst2 & accuracy & 0.924 & 0.000 & 0.924 & 0.491 & 5 & 0.924 & eval\_results\_sst-2.txt & 0.000 \\
+\bottomrule
+\end{tabular}

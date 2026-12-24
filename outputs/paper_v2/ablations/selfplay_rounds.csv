@@ -1,0 +1,7 @@
+modality,dataset,model,rounds,final_defence,n_seeds,final_severity,severity_std,final_robust_metric
+image,fashion_mnist,resnet18,1,none,3,6.533333333333334,0.8808140174482542,0.3666666666666667
+image,fashion_mnist,resnet18,2,input_preprocessing,3,2.3066666666666666,0.27135462651912423,0.9277666666666665
+image,fashion_mnist,resnet18,3,adversarial_training+randomized_smoothing,3,0.0,0.0,0.9889
+tabular,adult,mlp,1,none,3,2.72,0.2920616373302044,0.9111333333333334
+tabular,adult,mlp,2,input_preprocessing,3,0.64,1.1085125168440813,0.9944333333333333
+tabular,adult,mlp,3,adversarial_training+randomized_smoothing,3,0.64,1.1085125168440813,0.9944333333333333

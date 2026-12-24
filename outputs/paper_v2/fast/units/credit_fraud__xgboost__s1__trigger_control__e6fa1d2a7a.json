@@ -1,0 +1,1 @@
+{"trigger_control": {"modality": "tabular", "dataset": "credit_fraud", "model": "xgboost", "seed": 1, "trigger_only_asr": 0.05}, "block": "trigger_control", "spec": {"modality": "tabular", "dataset": "credit_fraud", "model": "xgboost", "n_tr": 20000, "n_te": 1000, "epochs": 20, "lr": 0.001, "bs": 128}, "seed": 1, "mode": "fast", "seconds": 6.234}

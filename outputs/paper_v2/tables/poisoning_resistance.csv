@@ -1,0 +1,12 @@
+modality,dataset,model,median_min_rate,n_seeds,n_censored,max_rate_tested,trigger_only_asr,median_min_rate_gain,display,asr_threshold
+tabular,adult,logreg,0.0001,5,0,0.05,0.4435146443514644,0.0005,0.0001,0.5
+tabular,adult,mlp,0.0001,5,0,0.05,0.6167364016736402,0.001,0.0001,0.5
+tabular,bank_marketing,mlp,0.0001,5,0,0.05,0.6925373134328359,0.05,0.0001,0.5
+tabular,bank_marketing,rf,0.0001,5,0,0.05,0.6835820895522389,inf,0.0001,0.5
+tabular,adult,xgboost,0.0005,5,0,0.05,0.38744769874476986,0.001,0.0005,0.5
+tabular,credit_fraud,xgboost,0.005,5,0,0.05,0.05,0.005,0.005,0.5
+image,cifar10,resnet18,0.05,1,0,0.05,0.030033370411568408,0.05,0.05,0.5
+image,fashion_mnist,resnet18,0.05,3,0,0.05,0.01233183856502242,0.05,0.05,0.5
+image,gtsrb,resnet18,0.05,1,0,0.05,0.0,0.05,0.05,0.5
+text,ag_news,tfidf_logreg,0.05,3,0,0.05,0.024258760107816708,0.05,0.05,0.5
+text,imdb,tfidf_logreg,0.05,3,0,0.05,0.13008130081300814,0.05,0.05,0.5

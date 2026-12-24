@@ -80,13 +80,14 @@ saved report shows these rounds (a new run can differ, so read the numbers from 
 Open `outputs/paper_v2/fast/RESULTS.md` (or the notebook in the same folder). Show:
 - clean baselines on **real** data, e.g. Adult LR 0.857 vs 0.85 published. The image models trained on
   the laptop are well below published accuracy (CIFAR-10 0.53 vs 0.93); say so before the panel asks;
-- the H1–H8 table: effect, 95% CI, and an ACCEPT / REJECT / INCONCLUSIVE verdict. One is accepted, four are rejected,
-  three are inconclusive. The rules were fixed before the runs that test them, except that the H6 statistic was changed
+- the H1–H8 table: effect, 95% CI, and an ACCEPT / REJECT / INCONCLUSIVE verdict. One is accepted (H1), four are rejected (H3, H5, H6, H7)
+  and three are inconclusive (H2, H4, H8). The rules were fixed before the runs that test them, except that the H6 statistic was changed
   after a pilot run;
 - `outputs/paper_v2/figures/severity_heatmap.png`: the worst severity per model and threat family.
 
 > "We report negative results honestly: a verdict is only ACCEPT or REJECT when the confidence
-> interval clears the threshold. These come from an exploratory laptop run and must be confirmed on a GPU."
+> interval clears the threshold. H1 to H7 come from an exploratory laptop run. The larger full run repeated the scan study
+> and the constraint study; it rejects H8, but only just."
 
 ## Backup plan
 - Dashboard slow? Use the **synthetic** data option (runs offline in seconds), or show the
@@ -102,7 +103,7 @@ Open `outputs/paper_v2/fast/RESULTS.md` (or the notebook in the same folder). Sh
 | Are the attacks real? | Only published attacks: FGSM, PGD, Square, HopSkipJump (ART reference implementation), BPDA+EOT, the TextAttack recipes TextFooler, BAE and DeepWordBug, label flip and backdoor. |
 | Why trust the severity score? | It is CVSS-style and transparent: the components are always shown, a weight-sensitivity analysis is run (Kendall τ), and the score is 0 when there is no impact. |
 | Is it fair to defences? | Yes: defences retrain on the baseline's own schedule, and defences that transform the input are attacked adaptively (BPDA). |
-| What's new vs ART / TextAttack? | Those are attack libraries. ARENA adds one cross-modality severity score, budget-aware attack selection (bandit), defence search, self-play and a CI gate. It also measures how far a cheap scan can be trusted. |
+| What's new vs ART / TextAttack? | Those are attack libraries. ARENA adds one cross-modality severity score, budget-aware attack selection (bandit), defence search, self-play and a CI gate. It also measures how far a cheap scan can be trusted. Its gradient attacks are not stronger than ART's: with the same projection onto valid rows, both give the same result. |
 | Did the bandit help? | No. UCB1 needed as many queries as a fixed suite (H6 rejected), and max-seeking bandits did no better (H7 rejected). With about a dozen arms, a fixed suite is a good default. |
-| If the CI gate passes, is the model safe? | No. A scan at 10% of the reference budget passed 6 of 9 high-severity models. A failed scan is useful evidence; a passed scan is not proof. |
-| Limitations? | Small samples and few seeds, CPU-scale image training, frozen transformer checkpoints (no poisoning), and an adaptive attack with few steps. The severity score has not been validated with people yet. |
+| If the CI gate passes, is the model safe? | No. In the full run, 158 of 285 scans at 10% of the reference budget passed a high-severity model, and more budget did not help. A passed scan is not proof. A failed scan is good evidence: none was wrong at the `high` gate in the full run. |
+| Limitations? | Small samples and few seeds for H1–H7, CPU-scale image training, frozen transformer checkpoints (no poisoning), and an adaptive attack with few steps. The severity score has not been validated with people yet. |

@@ -250,6 +250,8 @@ def cmd_scan(
         f"HTML={res['report']['html']} | PDF={res['report']['pdf']} ({res['report']['pdf_engine']})"
     )
     if not res["passed"]:
+        if not res["n_attacks_run"]:
+            console.print("[red]No attack ran on this model, so the scan has no result. The gate fails closed.[/red]")
         raise typer.Exit(code=1)
 
 
@@ -373,6 +375,7 @@ def cmd_reproduce(
     only: list[str] = typer.Option([], "--only", help="Filter: modality=image, dataset=adult, model=mlp, or a bare dataset name (repeatable; same key OR-ed, different keys AND-ed)."),
     resume: bool = typer.Option(False, "--resume", help="Skip units already finished in --out (an interrupt loses at most one unit)."),
     export_only: bool = typer.Option(False, "--export-only", help="Only rebuild tables/figures/hypotheses from all units in --out."),
+    blocks: list[str] = typer.Option([], "--blocks", help="Compute only these blocks, e.g. --blocks fidelity --blocks constraints; then use --export-only."),
     adaptive_seeds: bool = typer.Option(True, "--adaptive-seeds/--no-adaptive-seeds",
                                         help="F2: add seeds for INCONCLUSIVE H2-H5 (off for the laptop fast run)."),
 ) -> None:
@@ -392,7 +395,7 @@ def cmd_reproduce(
         return
 
     run_paper(mode="fast" if fast else "full", out_dir=out_dir, seeds=list(seeds), only=list(only) or None,
-              resume=resume, device=detect_device("auto"), adaptive_seeds=adaptive_seeds)
+              resume=resume, device=detect_device("auto"), adaptive_seeds=adaptive_seeds, blocks=list(blocks) or None)
 
 
 @app.command("ablate")
@@ -419,12 +422,13 @@ def cmd_paper_assets(
     out_dir: Path = typer.Option(Path("outputs/paper_v2"), "--out", help="Where figures/, tables/ and paper_run.tex go."),
     fast: bool = typer.Option(True, "--fast/--full", help="Which protocol the run used (named in the paper)."),
     skip_arena_runs: bool = typer.Option(False, "--skip-arena-runs", help="Skip the Pareto/self-play runs (they train models)."),
+    full_run: Path | None = typer.Option(None, "--full-run", help="Full-size run of the scan and constraint blocks to report beside --run."),
 ) -> None:
     """Build every paper figure (PDF+PNG) and table (LaTeX+CSV) from stored results; nothing typed by hand."""
     _print_banner()
     from arena.paper_assets import build
 
-    build(run, out_dir, mode="fast" if fast else "full", with_arena_runs=not skip_arena_runs)
+    build(run, out_dir, mode="fast" if fast else "full", with_arena_runs=not skip_arena_runs, full=full_run)
     console.print(f"assets written to {out_dir}/figures and {out_dir}/tables")
 
 

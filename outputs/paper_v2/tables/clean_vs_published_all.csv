@@ -1,0 +1,24 @@
+model,dataset,source,n_test,clean,published,gap
+resnet18,cifar10,this run (mean over seeds),,0.53,0.93,-0.4
+zoo:rb_sehwag2021_r18,cifar10,this run (mean over seeds),,0.854,0.8459,0.008099999999999996
+zoo:rb_standard,cifar10,this run (mean over seeds),,0.956,0.9478,0.008199999999999985
+zoo:rb_wong2020fast,cifar10,this run (mean over seeds),,0.853,0.8334,0.01959999999999995
+resnet18,fashion_mnist,this run (mean over seeds),,0.826,0.93,-0.10400000000000009
+logreg,adult,this run (mean over seeds),,0.857,0.85,0.007000000000000006
+mlp,adult,this run (mean over seeds),,0.8642,0.85,0.01419999999999999
+xgboost,adult,this run (mean over seeds),,0.8768,0.87,0.006800000000000028
+tfidf_logreg,ag_news,this run (mean over seeds),,0.88,0.92,-0.040000000000000036
+zoo:ta_bert_ag_news,ag_news,this run (mean over seeds),,0.965,0.95145,0.013549999999999951
+zoo:ta_distilbert_ag_news,ag_news,this run (mean over seeds),,0.96,0.94789,0.012109999999999954
+tfidf_logreg,imdb,this run (mean over seeds),,0.884,0.89,-0.006000000000000005
+zoo:ta_bert_imdb,imdb,this run (mean over seeds),,0.915,0.89088,0.02412000000000003
+zoo:ta_distilbert_imdb,imdb,this run (mean over seeds),,0.89,0.88,0.010000000000000009
+zoo:ta_bert_sst2,sst2,this run (mean over seeds),,0.905,0.92431,-0.01930999999999994
+zoo:rb_standard,cifar10,zoo check (fixed subset),10000.0,0.9478,0.9478,0.0
+zoo:rb_wong2020fast,cifar10,zoo check (fixed subset),10000.0,0.8334,0.8334,0.0
+zoo:rb_sehwag2021_r18,cifar10,zoo check (fixed subset),10000.0,0.8459,0.8459,0.0
+zoo:ta_bert_imdb,imdb,zoo check (fixed subset),1000.0,0.887,0.89088,-0.0039
+zoo:ta_distilbert_imdb,imdb,zoo check (fixed subset),1000.0,0.87,0.88,-0.01
+zoo:ta_bert_sst2,sst2,zoo check (fixed subset),872.0,0.9243,0.92431,0.0
+zoo:ta_bert_ag_news,ag_news,zoo check (fixed subset),1000.0,0.958,0.95145,0.0065
+zoo:ta_distilbert_ag_news,ag_news,zoo check (fixed subset),1000.0,0.95,0.94789,0.0021

@@ -1,0 +1,10 @@
+scope,defence,own_threat,protection,ci_low,ci_high,n_runs,n_defined,status,unit
+tabular,adversarial_training,pgd,0.0,0.0,0.0,10,2,insufficient data,seeds>samples
+tabular,spectral_signatures,backdoor,0.2065,0.1385,0.261,10,10,effective,seeds>samples
+tabular,loss_poison_filter,backdoor,0.1189,0.0436,0.1929,10,10,effective,seeds>samples
+image,adversarial_training,pgd,0.6126,0.3394,0.8294,5,5,effective,seeds>samples
+image,spectral_signatures,backdoor,-0.0269,-0.1091,0.0321,5,5,ineffective,seeds>samples
+image,loss_poison_filter,backdoor,-0.0082,-0.0486,0.0182,5,5,ineffective,seeds>samples
+pooled,adversarial_training,pgd,0.4376,0.1571,0.7118,15,7,effective,seeds>samples
+pooled,spectral_signatures,backdoor,0.1287,0.055,0.1987,15,15,effective,seeds>samples
+pooled,loss_poison_filter,backdoor,0.0765,0.0197,0.1421,15,15,effective,seeds>samples

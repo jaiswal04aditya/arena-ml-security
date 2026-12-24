@@ -1,0 +1,29 @@
+\begin{tabular}{lllrrrr}
+\toprule
+model & dataset & source & n\_test & clean & published & gap \\
+\midrule
+resnet18 & cifar10 & this run (mean over seeds) & -- & 0.5300 & 0.9300 & -0.4000 \\
+zoo:rb\_sehwag2021\_r18 & cifar10 & this run (mean over seeds) & -- & 0.8540 & 0.8459 & 0.0081 \\
+zoo:rb\_standard & cifar10 & this run (mean over seeds) & -- & 0.9560 & 0.9478 & 0.0082 \\
+zoo:rb\_wong2020fast & cifar10 & this run (mean over seeds) & -- & 0.8530 & 0.8334 & 0.0196 \\
+resnet18 & fashion\_mnist & this run (mean over seeds) & -- & 0.8260 & 0.9300 & -0.1040 \\
+logreg & adult & this run (mean over seeds) & -- & 0.8570 & 0.8500 & 0.0070 \\
+mlp & adult & this run (mean over seeds) & -- & 0.8642 & 0.8500 & 0.0142 \\
+xgboost & adult & this run (mean over seeds) & -- & 0.8768 & 0.8700 & 0.0068 \\
+tfidf\_logreg & ag\_news & this run (mean over seeds) & -- & 0.8800 & 0.9200 & -0.0400 \\
+zoo:ta\_bert\_ag\_news & ag\_news & this run (mean over seeds) & -- & 0.9650 & 0.9515 & 0.0135 \\
+zoo:ta\_distilbert\_ag\_news & ag\_news & this run (mean over seeds) & -- & 0.9600 & 0.9479 & 0.0121 \\
+tfidf\_logreg & imdb & this run (mean over seeds) & -- & 0.8840 & 0.8900 & -0.0060 \\
+zoo:ta\_bert\_imdb & imdb & this run (mean over seeds) & -- & 0.9150 & 0.8909 & 0.0241 \\
+zoo:ta\_distilbert\_imdb & imdb & this run (mean over seeds) & -- & 0.8900 & 0.8800 & 0.0100 \\
+zoo:ta\_bert\_sst2 & sst2 & this run (mean over seeds) & -- & 0.9050 & 0.9243 & -0.0193 \\
+zoo:rb\_standard & cifar10 & zoo check (fixed subset) & 10000.0000 & 0.9478 & 0.9478 & 0.0000 \\
+zoo:rb\_wong2020fast & cifar10 & zoo check (fixed subset) & 10000.0000 & 0.8334 & 0.8334 & 0.0000 \\
+zoo:rb\_sehwag2021\_r18 & cifar10 & zoo check (fixed subset) & 10000.0000 & 0.8459 & 0.8459 & 0.0000 \\
+zoo:ta\_bert\_imdb & imdb & zoo check (fixed subset) & 1000.0000 & 0.8870 & 0.8909 & -0.0039 \\
+zoo:ta\_distilbert\_imdb & imdb & zoo check (fixed subset) & 1000.0000 & 0.8700 & 0.8800 & -0.0100 \\
+zoo:ta\_bert\_sst2 & sst2 & zoo check (fixed subset) & 872.0000 & 0.9243 & 0.9243 & 0.0000 \\
+zoo:ta\_bert\_ag\_news & ag\_news & zoo check (fixed subset) & 1000.0000 & 0.9580 & 0.9515 & 0.0065 \\
+zoo:ta\_distilbert\_ag\_news & ag\_news & zoo check (fixed subset) & 1000.0000 & 0.9500 & 0.9479 & 0.0021 \\
+\bottomrule
+\end{tabular}

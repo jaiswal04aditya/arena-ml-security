@@ -1,0 +1,135 @@
+{
+  "mode": "full",
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+  ],
+  "bootstrap_unit": "runs (outer) > samples (inner)",
+  "decision_rule": "ACCEPT/REJECT only if the 95% CI excludes the threshold; INSUFFICIENT DATA with < 3 seeds",
+  "hypotheses": [
+    {
+      "id": "H1",
+      "statement": "Text models have the highest evasion severity at equal visibility.",
+      "verdict": "NOT RUN",
+      "evidence": "required runs unavailable (see skipped list)",
+      "p_holm": null,
+      "verdict_holm": "NOT RUN"
+    },
+    {
+      "id": "H2",
+      "statement": "Adversarial training costs more clean accuracy on images than on tabular MLPs.",
+      "verdict": "NOT RUN",
+      "evidence": "required runs unavailable (see skipped list)",
+      "p_holm": null,
+      "verdict_holm": "NOT RUN"
+    },
+    {
+      "id": "H3",
+      "statement": "Input preprocessing loses most of its benefit under adaptive attack.",
+      "verdict": "NOT RUN",
+      "evidence": "required runs unavailable (see skipped list)",
+      "p_holm": null,
+      "verdict_holm": "NOT RUN"
+    },
+    {
+      "id": "H4",
+      "statement": "Evasion defences give little protection against poisoning and vice versa.",
+      "verdict": "NOT RUN",
+      "evidence": "required runs unavailable (see skipped list)",
+      "p_holm": null,
+      "verdict_holm": "NOT RUN"
+    },
+    {
+      "id": "H5a",
+      "statement": "GBDTs resist small-budget attacks better than an MLP.",
+      "verdict": "NOT RUN",
+      "evidence": "required runs unavailable (see skipped list)",
+      "p_holm": null,
+      "verdict_holm": "NOT RUN"
+    },
+    {
+      "id": "H5b",
+      "statement": "...but fall to constraint-aware attacks.",
+      "verdict": "NOT RUN",
+      "evidence": "required runs unavailable (see skipped list)",
+      "p_holm": null,
+      "verdict_holm": "NOT RUN"
+    },
+    {
+      "id": "H6",
+      "statement": "UCB reaches 95% of worst-case severity with >=40% fewer queries than the fixed suite.",
+      "verdict": "NOT RUN",
+      "evidence": "required runs unavailable (see skipped list)",
+      "p_holm": null,
+      "verdict_holm": "NOT RUN"
+    },
+    {
+      "id": "H7",
+      "statement": "A max-bandit strategy reaches 95% of worst-case severity with fewer queries than ucb1_mean.",
+      "verdict": "NOT RUN",
+      "evidence": "no maxbandit units",
+      "p_holm": null,
+      "verdict_holm": "NOT RUN"
+    },
+    {
+      "id": "H8",
+      "statement": "A scan at 10% of the reference budget ranks models with Kendall tau >= 0.7 against the reference.",
+      "verdict": "REJECT",
+      "effect": 0.6091,
+      "ci_low": 0.5152,
+      "ci_high": 0.6991,
+      "threshold": "> 0.7 (CI lower bound)",
+      "n_models": 165,
+      "bootstrap_unit": "models",
+      "p_value": 0.9755,
+      "strategy": "ucb1_mean",
+      "strategy_chosen_from": "fast-mode run outputs\\paper_v2\\fast",
+      "evidence": "Kendall tau-b, scan (10% budget, replay seeds 0-4) vs reference test-time severity",
+      "p_holm": 0.9755,
+      "verdict_holm": "REJECT"
+    }
+  ],
+  "defence_sanity": [],
+  "skipped": [],
+  "library_versions": {
+    "python": "3.11.9",
+    "platform": "Windows-10-10.0.26300-SP0",
+    "numpy": "1.26.4",
+    "scipy": "1.14.1",
+    "pandas": "2.2.3",
+    "scikit-learn": "1.5.2",
+    "xgboost": "2.1.3",
+    "torch": "2.5.1+cpu",
+    "torchvision": "0.20.1+cpu",
+    "transformers": "4.47.1",
+    "datasets": "3.2.0",
+    "onnxruntime": "not-installed",
+    "adversarial-robustness-toolbox": "1.19.1",
+    "foolbox": "not-installed",
+    "textattack": "0.3.11",
+    "pydantic": "2.10.3",
+    "typer": "0.15.1",
+    "streamlit": "1.41.1",
+    "plotly": "5.24.1",
+    "mlflow": "not-installed",
+    "weasyprint": "not-installed",
+    "reportlab": "4.2.5",
+    "pyarrow": "18.1.0",
+    "joblib": "1.4.2"
+  },
+  "seed_extensions": [],
+  "multiplicity": "Holm-Bonferroni over H1-H8 (p_holm, verdict_holm)",
+  "n_units": 350,
+  "limitations": [
+    "(printed with the results): text attacks are lexicon-based TextFooler/\nDeepWordBug variants with TF-IDF similarity unless TextAttack is installed (see the `text_attack_impl`\ncolumn), so text severities are lower bounds",
+    "CPU schedules under-train image models relative to\npublished figures (the gap is reported per row)."
+  ]
+}

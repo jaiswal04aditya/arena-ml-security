@@ -191,7 +191,7 @@ class PGDAttack(Attack):
         X_orig = np.asarray(X_sub, dtype=np.float64)
         scale = _feature_scale(dataset, X_orig)
         eps_vec = budget.epsilon * scale
-        steps = max(3, min(int(budget.steps), 15))
+        steps = max(3, int(budget.steps))
         alpha = eps_vec / max(steps / 2.0, 1.0)
 
         X_adv = X_orig + rng.uniform(-eps_vec, eps_vec, size=X_orig.shape) * 0.5

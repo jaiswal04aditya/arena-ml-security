@@ -8,7 +8,7 @@ compares scan and reference severities across the model zoo (pre-registered H8, 
 DECISIONS
 * Reference evaluations (E2), test-time scope (poisoning is a separate training-time sweep, C2):
   - image: AutoAttack standard (rand for randomised defences), L-inf 8/255 on the pool;
-  - tabular: exhaustive sweep of fgsm, pgd (50 steps), square, hopskipjump (1,000 queries/sample),
+  - tabular: exhaustive sweep of fgsm, pgd (50 steps; 15 in the laptop fast run, see below), square, hopskipjump (1,000 queries/sample),
     transfer at epsilon 0.05/0.12/0.25 sigma;
   - text: TextAttack TextFooler, BAE and DeepWordBug at epsilon 0.1 and 0.2 with 2,000 queries/text
     on 100 texts (full mode, the pre-registered setting); the exploratory CPU fast mode uses 20 texts,
@@ -23,6 +23,18 @@ DECISIONS
   "top-1 agreement" = share of models where the scan's recommended arm has the same threat family
   as the reference's worst finding; CI-gate errors at the `high` band (>= 7): false pass = reference
   high but scan below; false fail = reference below but scan high.
+* PGD steps: the laptop fast run asked for 50 but the attack silently capped them at 15. The cap is gone;
+  fast mode now says 15 (what its stored units contain) and full mode really runs 50.
+* Gate breakdown (secondary, post hoc; `gate_rows`, `gate_breakdown`). H8 averages five replayed scans
+  before deciding pass or fail, but a CI job runs once, so the breakdown decides per single scan. Each
+  scan is `fail` (severity at or above the band), `pass`, or `no_result` when the budget did not allow one
+  pull. The registered analysis scored a no_result scan 0, i.e. as a pass; both readings are reported.
+  Policy `as_run` ends a scan at the first arm that does not fit the remaining budget (how the registered
+  replay works); `fitted` first drops arms that can never fit the budget. Precision and recall treat
+  "reference at or above the band" as the positive class. CIs resample base models (all seeds of a model
+  move together), because seeds of one model are not independent.
+* The `medium` band is reported next to `high`: no tabular model in the laptop run reaches `high`, which
+  leaves recall and the false-pass rate undefined for that modality at the registered band.
 * Wall-clock time of a scan is estimated as (scan queries / reference queries) x reference seconds.
 """
 
@@ -36,10 +48,10 @@ import pandas as pd
 from scipy.stats import kendalltau
 
 from arena.attacks import AttackBudget, get_attack
-from arena.scoring.severity import compute_severity, score_to_band
+from arena.scoring.severity import BAND_FLOOR, compute_severity, score_to_band
 from arena.search.bandit import BanditArm, build_replay_table, make_strategy, replay_run
 
-BUDGETS = (0.01, 0.05, 0.10, 0.25)
+BUDGETS = (0.01, 0.05, 0.10, 0.25, 0.50, 1.0)  # H8 is registered at 0.10; 0.50 and 1.0 were added later (post hoc)
 IMG = 8 / 255
 
 
@@ -68,7 +80,7 @@ def reference_plan(modality: str, mode: str) -> list[tuple[str, float, dict[str,
     if modality == "image":
         return [("autoattack", IMG, {})] + common
     if modality == "tabular":
-        return [(a, e, {"steps": 50, "qps": 1000}) for a in ("fgsm", "pgd", "square", "hopskipjump", "transfer")
+        return [(a, e, {"steps": 15 if mode == "fast" else 50, "qps": 1000}) for a in ("fgsm", "pgd", "square", "hopskipjump", "transfer")
                 for e in (0.05, 0.12, 0.25)] + common
     eps, qps = ((0.1,), 1000) if mode == "fast" else ((0.1, 0.2), 2000)
     return [(a, e, {"qps": qps}) for a in ("ta_textfooler", "ta_bae", "ta_deepwordbug") for e in eps] + common
@@ -133,6 +145,7 @@ def fidelity_rows(units: list[dict[str, Any]], strategies: list[str], seeds: tup
             continue
         mod = u["spec"]["modality"]
         bs = 8 if mod == "text" else 32
+        table = {**table, "arms": [{**a, "success": np.asarray(a["success"])} for a in table["arms"]]}
         for f in BUDGETS:
             for st in strategies:
                 sc = [scan_severity(table, st, f * max(ref["queries"], 1), s, bs) for s in seeds]
@@ -145,6 +158,78 @@ def fidelity_rows(units: list[dict[str, Any]], strategies: list[str], seeds: tup
                              "reference_queries": ref["queries"], "reference_seconds": ref["seconds"],
                              "scan_seconds_est": f * ref["seconds"]})
     return pd.DataFrame(rows)
+
+
+def gate_rows(units: list[dict[str, Any]], strategies: list[str], seeds: tuple[int, ...] = (0, 1, 2, 3, 4)) -> pd.DataFrame:
+    """One row per single replayed scan: model x budget x strategy x policy x replay seed."""
+    rows = []
+    for u in units:
+        fu = u["extra"]["fidelity"]
+        ref, table, mod = fu["reference"], fu["table"], u["spec"]["modality"]
+        if not table["arms"]:
+            continue
+        bs = 8 if mod == "text" else 32
+        cost = [a["cost_per_sample"] * min(bs, len(a["success"])) for a in table["arms"]]
+        table = {**table, "arms": [{**a, "success": np.asarray(a["success"])} for a in table["arms"]]}  # convert once, not per pull
+        for f in BUDGETS:
+            budget = f * max(ref["queries"], 1)
+            fits = [a for a, c in zip(table["arms"], cost) if c <= budget]
+            done: dict[tuple[str, int], dict[str, float]] = {}
+            for policy in ("as_run", "fitted"):
+                same = policy == "fitted" and len(fits) == len(cost)  # nothing to drop: reuse the as_run scan
+                t = table if policy == "as_run" else {**table, "arms": fits}
+                for st in strategies:
+                    for s in seeds:
+                        if same:
+                            x = done[st, s]
+                        else:
+                            x = scan_severity(t, st, budget, s, bs) if t["arms"] else {"severity": 0.0, "queries": 0.0}
+                        done[st, s] = x
+                        rows.append({"model_id": u["model_id"], "base_model": u["model_id"].rsplit("/s", 1)[0], "modality": mod,
+                                     "budget_frac": f, "strategy": st, "policy": policy, "replay_seed": s,
+                                     "reference_severity": ref["severity"], "scan_severity": x["severity"],
+                                     "scan_queries": x["queries"], "budget_queries": budget, "ran": x["queries"] > 0,
+                                     "arms_that_fit": len(fits), "n_arms": len(cost)})
+    return pd.DataFrame(rows)
+
+
+def _ratio(a: float, b: float) -> float:
+    return float(a / b) if b else np.nan
+
+
+def gate_breakdown(rows: pd.DataFrame, bands: tuple[str, ...] = ("high", "medium"), n_boot: int = 1000, seed: int = 0) -> pd.DataFrame:
+    """Pass/fail confusion of single scans per modality, budget, strategy, policy and gate band."""
+    if rows.empty:
+        return rows
+    out = []
+    for band in bands:
+        cut = BAND_FLOOR[band]
+        for scope, sub in [("all", rows)] + list(rows.groupby("modality")):
+            for (f, st, pol), g in sub.groupby(["budget_frac", "strategy", "policy"]):
+                hi, fail, ran = (g.reference_severity >= cut).to_numpy(), (g.scan_severity >= cut).to_numpy(), g.ran.to_numpy(bool)
+                # per base model: [bad, bad & passed, bad & ran, bad & ran & passed, good, good & failed]
+                cells = np.stack([hi, hi & ~fail, hi & ran, hi & ran & ~fail, ~hi, ~hi & fail], axis=1).astype(float)
+                per = pd.DataFrame(cells).groupby(g.base_model.to_numpy()).sum().to_numpy()
+                pick = np.random.default_rng(seed).integers(0, len(per), (n_boot, len(per)))
+                b = per[pick].sum(axis=1)
+
+                def ci(num: int, den: int, b: np.ndarray = b) -> tuple[float, float]:
+                    v = b[b[:, den] > 0]
+                    return tuple(np.quantile(v[:, num] / v[:, den], [0.025, 0.975])) if len(v) else (np.nan, np.nan)
+
+                n = per.sum(axis=0)
+                fp, ff = ci(1, 0), ci(5, 4)
+                tp = n[0] - n[1]
+                out.append({"band": band, "scope": scope, "budget_frac": f, "strategy": st, "policy": pol, "n_models": g.model_id.nunique(),
+                            "n_base_models": len(per), "n_bad_models": g[hi].model_id.nunique(), "n_scans": len(g),
+                            "no_result": int((~ran).sum()), "no_result_bad": int(n[0] - n[2]),
+                            "zero_after_pulls": int((ran & (g.scan_severity.to_numpy() == 0)).sum()),
+                            "tp": int(tp), "fn": int(n[1]), "fp": int(n[5]), "tn": int(n[4] - n[5]),
+                            "false_pass_rate": _ratio(n[1], n[0]), "false_pass_low": fp[0], "false_pass_high": fp[1],
+                            "false_pass_rate_if_ran": _ratio(n[3], n[2]), "false_fail_rate": _ratio(n[5], n[4]),
+                            "false_fail_low": ff[0], "false_fail_high": ff[1], "precision": _ratio(tp, tp + n[5]),
+                            "recall": _ratio(tp, n[0])})
+    return pd.DataFrame(out)
 
 
 def _tau(a: np.ndarray, b: np.ndarray) -> float:

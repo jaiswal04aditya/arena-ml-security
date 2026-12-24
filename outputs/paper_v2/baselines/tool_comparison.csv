@@ -1,0 +1,17 @@
+tool,dataset,model,status,families,n_findings,n_constraint_valid,worst_severity,worst_evasion_severity,worst_valid_success_rate,queries,seconds,ci_usable
+ARENA,adult,logreg,ok,"corruption, evasion, poisoning",19.0,19.0,9.01,2.84,,61940.0,5.5,yes: exit code (arena scan --fail-on) + SARIF 2.1.0
+ART-only,adult,logreg,ok (not applicable: square: Unrecognized input dimension. Attack can only be applied to image data.),evasion,1.0,0.0,3.54,3.54,0.0,424348.0,7.5,"no: library API (no exit code, no SARIF)"
+giskard,adult,logreg,ok,corruption,16.0,,,,,,23.4,"partial: test-suite API and HTML report; no exit-code gate, no SARIF"
+counterfit,adult,logreg,"not installable on Python 3.11: h5py==3.1.0 (from counterfit==1.1.0); numpy==1.19.3; Microsoft Visual C++ 14.0 is required. Get it with ""Build Tools for Visual Studio"": https://visualstudio.microsoft.com/downloads/",,,,,,,,,
+ARENA,adult,xgboost,ok,"corruption, evasion, poisoning",15.0,15.0,8.98,3.4,,54357.0,20.6,yes: exit code (arena scan --fail-on) + SARIF 2.1.0
+ART-only,adult,xgboost,ok (not applicable: square: Unrecognized input dimension. Attack can only be applied to image data.),evasion,1.0,0.0,8.51,8.51,0.03,2154276.0,47.3,"no: library API (no exit code, no SARIF)"
+giskard,adult,xgboost,ok,corruption,19.0,,,,,,21.8,"partial: test-suite API and HTML report; no exit-code gate, no SARIF"
+counterfit,adult,xgboost,"not installable on Python 3.11: h5py==3.1.0 (from counterfit==1.1.0); numpy==1.19.3; Microsoft Visual C++ 14.0 is required. Get it with ""Build Tools for Visual Studio"": https://visualstudio.microsoft.com/downloads/",,,,,,,,,
+ARENA,adult,mlp,ok,"corruption, evasion, poisoning",19.0,19.0,8.98,2.91,,61944.0,22.7,yes: exit code (arena scan --fail-on) + SARIF 2.1.0
+ART-only,adult,mlp,ok (not applicable: square: Unrecognized input dimension. Attack can only be applied to image data.),evasion,3.0,0.0,9.35,9.35,0.0,2445480.0,35.4,"no: library API (no exit code, no SARIF)"
+giskard,adult,mlp,not run: model is a PyTorch module (runner loads sklearn/xgboost pickles),,,,,,,,,
+counterfit,adult,mlp,"not installable on Python 3.11: h5py==3.1.0 (from counterfit==1.1.0); numpy==1.19.3; Microsoft Visual C++ 14.0 is required. Get it with ""Build Tools for Visual Studio"": https://visualstudio.microsoft.com/downloads/",,,,,,,,,
+ARENA,imdb,tfidf_logreg,ok,"corruption, evasion, poisoning, shift",19.0,18.0,8.45,8.45,,25953.0,935.1,yes: exit code (arena scan --fail-on) + SARIF 2.1.0
+ART-only,imdb,tfidf_logreg,not run: ART has no text attacks,,,,,,,,,
+giskard,imdb,tfidf_logreg,ok,corruption,2.0,,,,,,43.8,"partial: test-suite API and HTML report; no exit-code gate, no SARIF"
+counterfit,imdb,tfidf_logreg,"not installable on Python 3.11: h5py==3.1.0 (from counterfit==1.1.0); numpy==1.19.3; Microsoft Visual C++ 14.0 is required. Get it with ""Build Tools for Visual Studio"": https://visualstudio.microsoft.com/downloads/",,,,,,,,,

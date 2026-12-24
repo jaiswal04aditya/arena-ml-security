@@ -1,0 +1,27 @@
+\begin{tabular}{llrrrrrrrr}
+\toprule
+modality & strategy & n\_runs & median\_q\_frac & censored\_frac & mean\_auc & pooled\_reduction\_vs\_round\_robin\_max & win\_rate\_vs\_round\_robin\_max & pooled\_reduction\_vs\_ucb1\_mean & win\_rate\_vs\_ucb1\_mean \\
+\midrule
+image & random & 30 & 0.071 & 0.000 & 0.943 & -0.516 & 0.383 & -0.516 & 0.383 \\
+image & round\_robin & 30 & 0.062 & 0.000 & 0.970 & 0.000 & 0.500 & 0.000 & 0.500 \\
+image & round\_robin\_max & 30 & 0.062 & 0.000 & 0.965 & 0.000 & 0.500 & 0.000 & 0.500 \\
+image & successive\_halving\_max & 30 & 0.080 & 0.067 & 0.962 & -0.878 & 0.467 & -0.878 & 0.467 \\
+image & threshold\_ascent & 30 & 0.062 & 0.000 & 0.965 & 0.000 & 0.500 & 0.000 & 0.500 \\
+image & ucb1\_mean & 30 & 0.062 & 0.000 & 0.971 & 0.000 & 0.500 & 0.000 & 0.500 \\
+image & ucb\_max & 30 & 0.062 & 0.000 & 0.964 & 0.000 & 0.500 & 0.000 & 0.500 \\
+tabular & random & 30 & 0.341 & 0.133 & 0.896 & -0.178 & 0.533 & -0.250 & 0.450 \\
+tabular & round\_robin & 30 & 0.145 & 0.100 & 0.942 & 0.295 & 0.550 & 0.253 & 0.517 \\
+tabular & round\_robin\_max & 30 & 0.173 & 0.167 & 0.935 & 0.000 & 0.500 & -0.060 & 0.467 \\
+tabular & successive\_halving\_max & 30 & 0.144 & 0.100 & 0.939 & 0.263 & 0.600 & 0.219 & 0.500 \\
+tabular & threshold\_ascent & 30 & 0.173 & 0.267 & 0.934 & -0.181 & 0.467 & -0.252 & 0.417 \\
+tabular & ucb1\_mean & 30 & 0.200 & 0.100 & 0.940 & 0.057 & 0.533 & 0.000 & 0.500 \\
+tabular & ucb\_max & 30 & 0.147 & 0.167 & 0.935 & 0.022 & 0.517 & -0.037 & 0.433 \\
+text & random & 35 & 0.417 & 0.371 & 0.894 & 0.101 & 0.529 & -0.226 & 0.429 \\
+text & round\_robin & 35 & 0.193 & 0.200 & 0.902 & 0.202 & 0.614 & -0.089 & 0.357 \\
+text & round\_robin\_max & 35 & 0.678 & 0.400 & 0.889 & 0.000 & 0.500 & -0.364 & 0.343 \\
+text & successive\_halving\_max & 35 & 0.224 & 0.257 & 0.906 & 0.263 & 0.586 & -0.005 & 0.514 \\
+text & threshold\_ascent & 35 & 0.606 & 0.400 & 0.896 & 0.015 & 0.500 & -0.344 & 0.329 \\
+text & ucb1\_mean & 35 & 0.212 & 0.143 & 0.915 & 0.267 & 0.657 & 0.000 & 0.500 \\
+text & ucb\_max & 35 & 0.212 & 0.200 & 0.913 & 0.262 & 0.600 & -0.006 & 0.471 \\
+\bottomrule
+\end{tabular}

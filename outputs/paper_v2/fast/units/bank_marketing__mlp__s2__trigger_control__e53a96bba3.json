@@ -1,0 +1,1 @@
+{"trigger_control": {"modality": "tabular", "dataset": "bank_marketing", "model": "mlp", "seed": 2, "trigger_only_asr": 0.6716417910447762}, "block": "trigger_control", "spec": {"modality": "tabular", "dataset": "bank_marketing", "model": "mlp", "n_tr": 20000, "n_te": 1000, "epochs": 20, "lr": 0.001, "bs": 128}, "seed": 2, "mode": "fast", "seconds": 2.785}

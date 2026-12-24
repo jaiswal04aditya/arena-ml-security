@@ -1,0 +1,12 @@
+\begin{tabular}{lllrlrrrr}
+\toprule
+modality & dataset & model & rounds & final\_defence & n\_seeds & final\_severity & severity\_std & final\_robust\_metric \\
+\midrule
+image & fashion\_mnist & resnet18 & 1 & none & 3 & 6.5333 & 0.8808 & 0.3667 \\
+image & fashion\_mnist & resnet18 & 2 & input\_preprocessing & 3 & 2.3067 & 0.2714 & 0.9278 \\
+image & fashion\_mnist & resnet18 & 3 & adversarial\_training+randomized\_smoothing & 3 & 0.0000 & 0.0000 & 0.9889 \\
+tabular & adult & mlp & 1 & none & 3 & 2.7200 & 0.2921 & 0.9111 \\
+tabular & adult & mlp & 2 & input\_preprocessing & 3 & 0.6400 & 1.1085 & 0.9944 \\
+tabular & adult & mlp & 3 & adversarial\_training+randomized\_smoothing & 3 & 0.6400 & 1.1085 & 0.9944 \\
+\bottomrule
+\end{tabular}

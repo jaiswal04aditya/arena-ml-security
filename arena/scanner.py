@@ -425,8 +425,11 @@ def run_ci_scan(
         for f in findings
         if f.get("status") == "ok" and meets_threshold(str(f.get("severity_band", "none")), fail_on)
     ]
+    # Fail closed: a scan in which no attack ran has shown nothing, so it must not release the model.
+    ran = [f for f in findings if f.get("status") == "ok"]
     return {
-        "passed": len(failing) == 0,
+        "passed": fail_on == "none" or (bool(ran) and not failing),
+        "n_attacks_run": len(ran),
         "fail_on": fail_on,
         "failing_findings": failing,
         "max_severity": report["max_severity"],

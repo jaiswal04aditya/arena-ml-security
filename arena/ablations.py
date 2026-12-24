@@ -149,7 +149,7 @@ def at_method(cfg: dict) -> pd.DataFrame:
             for method in cfg.get("methods", ["fgsm_rs", "pgd"]):
                 at = AdversarialTrainingDefence(epsilon=train_eps, method=method).apply(c.target, c.ds, seed=seed)
                 acc = float((at.predict(c.ds.X_test) == c.ds.y_test).mean())
-                ra = get_attack("pgd").run(at, c.ds, AttackBudget(epsilon=eval_eps, steps=20, max_queries=10**9, seed=seed,
+                ra = get_attack("pgd").run(at, c.ds, AttackBudget(epsilon=eval_eps, steps=15, max_queries=10**9, seed=seed,
                                                                  n_samples=len(y)), X_eval=X, y_eval=y).robust_metric
                 rows.append({"modality": spec["modality"], "dataset": spec["dataset"], "model": spec["model"], "seed": seed,
                              "method": method, "clean_accuracy": acc, "clean_drop": base_acc - acc, "pgd_robust_accuracy": ra})

@@ -1,0 +1,1 @@
+{"trigger_control": {"modality": "tabular", "dataset": "adult", "model": "mlp", "seed": 4, "trigger_only_asr": 0.5271966527196653}, "block": "trigger_control", "spec": {"modality": "tabular", "dataset": "adult", "model": "mlp", "n_tr": 20000, "n_te": 1000, "epochs": 20, "lr": 0.001, "bs": 128}, "seed": 4, "mode": "fast", "seconds": 4.429}

@@ -1,0 +1,1 @@
+{"trigger_control": {"modality": "image", "dataset": "cifar10", "model": "resnet18", "seed": 0, "trigger_only_asr": 0.030033370411568408}, "block": "trigger_control", "spec": {"modality": "image", "dataset": "cifar10", "model": "resnet18", "n_te": 1000, "lr": 0.001, "bs": 128, "n_tr": 10000, "epochs": 8}, "seed": 0, "mode": "fast", "seconds": 286.104}

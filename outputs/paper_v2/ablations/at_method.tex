@@ -1,0 +1,10 @@
+\begin{tabular}{llllrrrrr}
+\toprule
+modality & dataset & model & method & n\_seeds & clean\_accuracy & clean\_drop & clean\_drop\_std & pgd\_robust\_accuracy \\
+\midrule
+image & fashion\_mnist & resnet18 & fgsm\_rs & 3 & 0.8233 & -0.0010 & 0.0426 & 0.8600 \\
+image & fashion\_mnist & resnet18 & pgd & 3 & 0.8240 & -0.0017 & 0.0458 & 0.8567 \\
+tabular & adult & mlp & fgsm\_rs & 3 & 0.8600 & 0.0030 & 0.0072 & 0.9467 \\
+tabular & adult & mlp & pgd & 3 & 0.8563 & 0.0067 & 0.0035 & 0.9467 \\
+\bottomrule
+\end{tabular}

@@ -189,8 +189,8 @@ resamples whole runs (seeds), then the attacked samples inside each run. The ver
 
 H7 and H8 have their own registered rules, and a **Holm correction** accounts for testing several
 hypotheses at once. H8 asks a practical question: does a cheap scan rank models like a full
-evaluation? The current results are in `README.md`. They come from an exploratory laptop run and
-still have to be confirmed on a GPU.
+evaluation? The current results are in `README.md`. H1–H7 come from an exploratory laptop run. The scan
+study (H8) and the constraint study were repeated in a larger full run.
 
 Every result row stores the config hash and the exact library versions, so anyone can check
 which code and settings produced it.
@@ -289,7 +289,7 @@ arena scan --model path\to\my_model.joblib --data path\to\test.csv --target-col 
 start outputs\my_scan\report.html
 ```
 
-`--fail-on` takes `none | low | medium | high | critical`. The scan fails if any finding is in
+`--fail-on` takes `none | low | medium | high | critical`. The scan fails if no attack could run, or if any finding is in
 that band **or higher**. Use `none` to only report and never fail.
 
 To run it in GitHub Actions, see `.github/workflows/arena-ci.yml`. It lints, runs the tests and

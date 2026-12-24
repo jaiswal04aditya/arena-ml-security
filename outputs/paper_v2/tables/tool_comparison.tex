@@ -1,0 +1,22 @@
+\begin{tabular}{lllllrrrrrrrl}
+\toprule
+tool & dataset & model & status & families & n\_findings & n\_constraint\_valid & worst\_severity & worst\_evasion\_severity & worst\_valid\_success\_rate & queries & seconds & ci\_usable \\
+\midrule
+ARENA & adult & logreg & ok & corruption, evasion, poisoning & 19.00 & 19.00 & 9.01 & 2.84 & -- & 61940.00 & 5.50 & yes: exit code (arena scan --fail-on) + SARIF 2.1.0 \\
+ART-only & adult & logreg & ok (not applicable: square: Unrecognized input dimension. Attack can only be applied to image data.) & evasion & 1.00 & 0.00 & 3.54 & 3.54 & 0.00 & 424348.00 & 7.50 & no: library API (no exit code, no SARIF) \\
+giskard & adult & logreg & ok & corruption & 16.00 & -- & -- & -- & -- & -- & 23.40 & partial: test-suite API and HTML report; no exit-code gate, no SARIF \\
+counterfit & adult & logreg & not installable on Python 3.11: h5py==3.1.0 (from counterfit==1.1.0); numpy==1.19.3; Microsoft Visual C++ 14.0 is required. Get it with "Build Tools for Visual Studio": https://visualstudio.microsoft.com/downloads/ & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+ARENA & adult & xgboost & ok & corruption, evasion, poisoning & 15.00 & 15.00 & 8.98 & 3.40 & -- & 54357.00 & 20.60 & yes: exit code (arena scan --fail-on) + SARIF 2.1.0 \\
+ART-only & adult & xgboost & ok (not applicable: square: Unrecognized input dimension. Attack can only be applied to image data.) & evasion & 1.00 & 0.00 & 8.51 & 8.51 & 0.03 & 2154276.00 & 47.30 & no: library API (no exit code, no SARIF) \\
+giskard & adult & xgboost & ok & corruption & 19.00 & -- & -- & -- & -- & -- & 21.80 & partial: test-suite API and HTML report; no exit-code gate, no SARIF \\
+counterfit & adult & xgboost & not installable on Python 3.11: h5py==3.1.0 (from counterfit==1.1.0); numpy==1.19.3; Microsoft Visual C++ 14.0 is required. Get it with "Build Tools for Visual Studio": https://visualstudio.microsoft.com/downloads/ & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+ARENA & adult & mlp & ok & corruption, evasion, poisoning & 19.00 & 19.00 & 8.98 & 2.91 & -- & 61944.00 & 22.70 & yes: exit code (arena scan --fail-on) + SARIF 2.1.0 \\
+ART-only & adult & mlp & ok (not applicable: square: Unrecognized input dimension. Attack can only be applied to image data.) & evasion & 3.00 & 0.00 & 9.35 & 9.35 & 0.00 & 2445480.00 & 35.40 & no: library API (no exit code, no SARIF) \\
+giskard & adult & mlp & not run: model is a PyTorch module (runner loads sklearn/xgboost pickles) & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+counterfit & adult & mlp & not installable on Python 3.11: h5py==3.1.0 (from counterfit==1.1.0); numpy==1.19.3; Microsoft Visual C++ 14.0 is required. Get it with "Build Tools for Visual Studio": https://visualstudio.microsoft.com/downloads/ & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+ARENA & imdb & tfidf\_logreg & ok & corruption, evasion, poisoning, shift & 19.00 & 18.00 & 8.45 & 8.45 & -- & 25953.00 & 935.10 & yes: exit code (arena scan --fail-on) + SARIF 2.1.0 \\
+ART-only & imdb & tfidf\_logreg & not run: ART has no text attacks & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+giskard & imdb & tfidf\_logreg & ok & corruption & 2.00 & -- & -- & -- & -- & -- & 43.80 & partial: test-suite API and HTML report; no exit-code gate, no SARIF \\
+counterfit & imdb & tfidf\_logreg & not installable on Python 3.11: h5py==3.1.0 (from counterfit==1.1.0); numpy==1.19.3; Microsoft Visual C++ 14.0 is required. Get it with "Build Tools for Visual Studio": https://visualstudio.microsoft.com/downloads/ & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}

@@ -112,6 +112,7 @@ import numpy as np
 import pandas as pd
 
 from arena.attacks import AttackBudget, get_attack
+from arena.constraint_study import caa_unavailable
 from arena.core.config import (
     DataConfig,
     ModelConfig,
@@ -134,7 +135,7 @@ POISON_RATES = {"backdoor": [0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05], "label_f
 # models, which reach 50% ASR at 0.1%.
 IMAGE_BACKDOOR_RATES = [0.001, 0.005, 0.01, 0.05]
 # Code versions of blocks whose logic changed after units were first written (part of the unit key).
-BLOCK_VERSION = {"bandit": "v2", "maxbandit": "v1", "fidelity": "v1"}
+BLOCK_VERSION = {"bandit": "v2", "maxbandit": "v1", "fidelity": "v1", "constraints": "v1", "caa": "v1"}
 # Phase E defended variants (model zoo for scan fidelity): (dataset, model) -> defences.
 FIDELITY_DEFENCES = {("fashion_mnist", "resnet18"): ["adversarial_training", "input_preprocessing", "randomized_smoothing"],
                      ("cifar10", "resnet18"): ["adversarial_training"],
@@ -227,7 +228,7 @@ def expected_findings(attack: str, modality: str, applicable: bool, mode: str = 
     return len(epsilons_for(attack, modality, mode)) if applicable else 1
 
 
-def blocks_for(spec: dict[str, Any], seed: int) -> list[str]:
+def blocks_for(spec: dict[str, Any], seed: int, mode: str = "fast") -> list[str]:
     mod, m = spec["modality"], spec["model"]
     b = ["train"] + [f"atk:{a}" for a in attacks_for(mod)]
     if not m.startswith("zoo:"):
@@ -242,9 +243,14 @@ def blocks_for(spec: dict[str, Any], seed: int) -> list[str]:
         b.append("bandit")
     if seed == 0:
         b.append("maxbandit")
-    if seed == 0 or (mod == "tabular" and seed in (1, 2)):
+    # The full run repeats the scan study on every seed; the laptop run could not afford that.
+    if seed == 0 or mode == "full" or (mod == "tabular" and seed in (1, 2)):
         b.append("fidelity")
-    if seed == 0:
+    if mod == "tabular":
+        b.append("constraints")
+        if m == "mlp" and caa_unavailable() == "":
+            b.append("caa")
+    if seed == 0 or mode == "full":
         b += [f"fidelity:{d}" for d in FIDELITY_DEFENCES.get((spec["dataset"], m), [])]
     return b
 
@@ -449,7 +455,7 @@ def _blk_h2h4(c: _Ctx) -> dict[str, Any]:
 def _blk_h3(c: _Ctx) -> dict[str, Any]:
     ds, t, seed = c.ds, c.target, c.seed
     X_pool, y_pool = c.pool
-    b = AttackBudget(epsilon=IMG_EPS, steps=20, max_queries=10**9, seed=seed, n_samples=c.n_attack)
+    b = AttackBudget(epsilon=IMG_EPS, steps=15, max_queries=10**9, seed=seed, n_samples=c.n_attack)
     base_res = get_attack("pgd").run(t, ds, b, X_eval=X_pool, y_eval=y_pool)
     prep = compose_defences(["input_preprocessing"], t, ds, seed=seed, device=c.device)
     x_adv = base_res.X_adv.astype(np.float32)
@@ -522,6 +528,15 @@ def _blk_fidelity(c: _Ctx, defence: str | None = None) -> dict[str, Any]:
                                                                      textattack_available())}}
 
 
+def _blk_constraints(c: _Ctx, caa: bool = False) -> dict[str, Any]:
+    """Constraints on/off, ART with and without constraints (and CAA) on the same rows, epsilons and query caps."""
+    from arena import constraint_study as cs
+
+    X, y, _ = select_attack_subset(c.target, c.ds.X_test, c.ds.y_test, max_samples=100 if c.mode == "fast" else 200, seed=c.seed)
+    run = cs.caa_unit if caa else cs.constraint_unit
+    return {"extra": {"records": run(c.target, c.ds, X, y, c.seed, cs.EPSILONS, cs.QUERY_CAPS)}}
+
+
 def _blk_trigger_control(c: _Ctx) -> dict[str, Any]:
     from arena.attacks.poisoning import triggered_asr
 
@@ -536,6 +551,8 @@ def _run_block(c: _Ctx, block: str) -> dict[str, Any]:
         return _blk_attack(c, block[4:])
     if block.startswith("fidelity"):
         return _blk_fidelity(c, block.split(":", 1)[1] if ":" in block else None)
+    if block in ("constraints", "caa"):
+        return _blk_constraints(c, caa=block == "caa")
     return {"h2h4": _blk_h2h4, "h3": _blk_h3, "h5": _blk_h5, "bandit": _blk_bandit, "maxbandit": _blk_maxbandit,
             "trigger_control": _blk_trigger_control}[block](c)
 
@@ -570,7 +587,8 @@ def _run_units(store: UnitStore, specs: list[dict], seeds: list[int], mode: str,
     for spec in specs:
         tag0 = f"{spec['dataset']}/{spec['model']}"
         for seed in seeds:
-            blocks = [b for b in blocks_for(spec, seed) if only_blocks is None or b in only_blocks or b == "train"]
+            blocks = [b for b in blocks_for(spec, seed, mode)
+                      if only_blocks is None or b.split(":")[0] in only_blocks or b in only_blocks or b == "train"]
             ukeys = {b: UnitStore.key(spec, mode, seed, b) for b in blocks}
             keys += ukeys.values()
             todo = [b for b in blocks if not (resume and store.done(ukeys[b]))]
@@ -600,12 +618,14 @@ def _run_units(store: UnitStore, specs: list[dict], seeds: list[int], mode: str,
 def run_paper(mode: str = "fast", out_dir: str | Path = "outputs/paper_v2", seeds: list[int] | None = None,
               only: list[str] | None = None, device: str = "cpu", resume: bool = False,
               source: str = "real", specs: list[dict[str, Any]] | None = None,
-              adaptive_seeds: bool = True, seed_cap: int | None = None) -> dict[str, Any]:
+              adaptive_seeds: bool = True, seed_cap: int | None = None, blocks: list[str] | None = None) -> dict[str, Any]:
     """Run (or resume) the matrix unit by unit, rebuild the store from the units, and test H1-H8.
 
     `source="synthetic"` and `specs` exist for offline tests only; the paper uses real data.
     Adaptive seeds (F2): an INCONCLUSIVE H2-H5 gets 2 more seeds for its specs and blocks, repeatedly,
     up to `seed_cap` (7 in fast mode, 9 in full); every extension is logged in hypotheses.json.
+    `blocks` computes only those blocks (e.g. ["fidelity", "constraints"]) and exports nothing, so the
+    important ones can run first, or in parallel processes; `export_only` rebuilds the tables afterwards.
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -613,7 +633,10 @@ def run_paper(mode: str = "fast", out_dir: str | Path = "outputs/paper_v2", seed
     n_attack = 100 if mode == "fast" else 1000
     store = UnitStore(out)
     specs = specs if specs is not None else select_specs(mode, only)
-    keys, skipped = _run_units(store, specs, seeds, mode, n_attack, device, resume, source)
+    keys, skipped = _run_units(store, specs, seeds, mode, n_attack, device, resume, source, only_blocks=blocks)
+    if blocks is not None:  # tables built from some of the blocks would overwrite the complete ones
+        print(f"[units] {len(keys)} unit(s) requested; run with --export-only to rebuild the tables", flush=True)
+        return {"units": len(keys), "skipped": skipped}
     payload = export(out, mode, seeds, [store.load(k) for k in dict.fromkeys(keys) if store.done(k)], skipped)
     cap = seed_cap or (7 if mode == "fast" else 9)
     extensions: list[dict[str, Any]] = []
@@ -897,6 +920,7 @@ def export(out: Path, mode: str, seeds: list[int], units: list[dict[str, Any]],
     if findings:
         _family_outputs(out, fdf, pd.DataFrame([u["trigger_control"] for u in units if u.get("trigger_control")]))
     _maxbandit_outputs(out, units)
+    _constraint_outputs(out, units)
     summary.to_csv(out / "results_summary.csv", index=False)
     (out / "results_summary.tex").write_text(summary.to_latex(index=False, float_format="%.3f", na_rep="--", escape=True), encoding="utf-8")
     pd.DataFrame(sanity).to_csv(out / "defence_sanity.csv", index=False)
@@ -932,7 +956,7 @@ def write_table(df: pd.DataFrame, stem: Path, float_format: str = "%.3f") -> Non
 def _family_outputs(out: Path, fdf: pd.DataFrame, controls: pd.DataFrame | None = None) -> None:
     """Phase C tables/figure: per-family severity, rankings, poisoning resistance, weight sensitivity."""
     from arena.report.plots import plot_family_heatmap
-    from arena.scoring.sensitivity import weight_sensitivity
+    from arena.scoring.sensitivity import gate_sensitivity, weight_sensitivity
     from arena.scoring.tables import (
         family_matrix,
         family_severity,
@@ -946,6 +970,7 @@ def _family_outputs(out: Path, fdf: pd.DataFrame, controls: pd.DataFrame | None 
     write_table(wide, tdir / "family_matrix", "%.2f")
     write_table(model_rankings(fdf), tdir / "model_rankings")
     write_table(poisoning_resistance(fdf, controls=controls), tdir / "poisoning_resistance", "%.4f")
+    write_table(gate_sensitivity(fdf), tdir / "gate_sensitivity", "%.3f")
     sens = weight_sensitivity(fdf)
     write_table(sens, tdir / "sensitivity_weights", "%.3f")
     if len(sens):
@@ -1011,7 +1036,7 @@ def best_strategy_for(out: Path, units: list[dict[str, Any]], mode: str) -> tupl
 
 def _fidelity_outputs(out: Path, units: list[dict[str, Any]], mode: str) -> dict[str, Any]:
     """Phase E tables (fidelity rows + summary) and the tau-vs-budget figure; returns the H8 inputs."""
-    from arena.fidelity import fidelity_rows, fidelity_summary
+    from arena.fidelity import fidelity_rows, fidelity_summary, gate_breakdown, gate_rows
 
     fu = [u for u in units if u["block"].startswith("fidelity")]
     if not fu:
@@ -1026,10 +1051,25 @@ def _fidelity_outputs(out: Path, units: list[dict[str, Any]], mode: str) -> dict
                 out / "tables" / "gate_errors", "%.3f")
     summ[["scope", "budget_frac", "strategy", "mean_scan_seconds_est", "mean_reference_seconds"]].to_csv(
         out / "fidelity_timings.csv", index=False)
+    scans = gate_rows(fu, strategies)
+    write_table(scans, out / "tables" / "gate_scans", "%.4f")
+    write_table(gate_breakdown(scans), out / "tables" / "gate_breakdown", "%.3f")
     from arena.report.plots import plot_fidelity
 
     plot_fidelity(summ, out / "figures" / "fidelity_tau")
     return {"summary": summ, "best_strategy": best, "chosen_from": chosen_from, "n_models": int(rows.model_id.nunique())}
+
+
+def _constraint_outputs(out: Path, units: list[dict[str, Any]]) -> None:
+    """Row-level valid success of ART, ARENA and CAA, with paired differences on identical rows."""
+    from arena.constraint_study import paired_differences, study_rows, study_summary
+
+    rows = study_rows([u for u in units if u["block"] in ("constraints", "caa")])
+    if rows.empty:
+        return
+    write_table(rows.drop(columns="_vs"), out / "tables" / "constraint_rows", "%.4f")
+    write_table(study_summary(rows), out / "tables" / "constraint_study", "%.3f")
+    write_table(paired_differences(rows), out / "tables" / "constraint_differences", "%.3f")
 
 
 def _maxbandit_outputs(out: Path, units: list[dict[str, Any]]) -> None:

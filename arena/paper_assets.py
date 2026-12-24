@@ -135,10 +135,17 @@ def plot_poisoning(pr: pd.DataFrame, out_stem: Path) -> None:
     save_figure(fig, out_stem)
 
 
+_CLAIMS = {"H1": "Text models have the highest evasion severity", "H2": "Adversarial training costs images more clean accuracy than tabular MLPs",
+           "H3": "Preprocessing loses most of its benefit under adaptive attack", "H4": "Defences do not transfer between evasion and poisoning",
+           "H5a": "Boosted trees resist small budgets better than an MLP", "H5b": "Boosted trees fall to constraint-aware attacks",
+           "H6": "UCB1 needs 40% fewer queries than a fixed suite (live)", "H7": "A max-seeking bandit needs fewer queries than UCB1 (offline replay)",
+           "H8": "A 10% scan ranks targets like the reference (Kendall tau)"}
+
+
 def hypotheses_table(hyp: dict[str, Any]) -> pd.DataFrame:
     rows = []
     for h in hyp["hypotheses"]:
-        rows.append({"H": h["id"], "verdict": h["verdict"], "verdict (Holm)": h.get("verdict_holm", "--"),
+        rows.append({"H": h["id"], "claim": _CLAIMS.get(h["id"], ""), "verdict": h["verdict"], "verdict (Holm)": h.get("verdict_holm", "--"),
                      "effect": h.get("effect"), "CI low": h.get("ci_low"), "CI high": h.get("ci_high"),
                      "threshold": h.get("threshold", "--"), "p": h.get("p_value"), "p (Holm)": h.get("p_holm"),
                      "n": h.get("n_seeds", h.get("n_models"))})
@@ -162,8 +169,10 @@ def clean_vs_published(run: Path, zoo_csv: Path) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True).drop_duplicates(["model", "dataset", "source"]) if parts else pd.DataFrame()
 
 
-def build(run: str | Path, out: str | Path = "outputs/paper_v2", mode: str = "fast", with_arena_runs: bool = True) -> list[Path]:
-    run, out = Path(run), Path(out)
+def build(run: str | Path, out: str | Path = "outputs/paper_v2", mode: str = "fast", with_arena_runs: bool = True,
+          full: str | Path | None = None) -> list[Path]:
+    """`full`: optional full-mode run holding only the scan and constraint blocks (see `release_tables`)."""
+    run, out, full = Path(run), Path(out), Path(full) if full else None
     figs, tabs = out / "figures", out / "tables"
     figs.mkdir(parents=True, exist_ok=True)
     tabs.mkdir(parents=True, exist_ok=True)
@@ -174,17 +183,26 @@ def build(run: str | Path, out: str | Path = "outputs/paper_v2", mode: str = "fa
             if src.exists() and src.resolve() != (figs / src.name).resolve():
                 shutil.copyfile(src, figs / src.name)
                 made.append(figs / src.name)
+    for src in (full / "figures").glob("fidelity_tau.*") if full else []:
+        shutil.copyfile(src, figs / f"fidelity_tau_full{src.suffix}")
     for name in ("family_matrix", "model_rankings", "poisoning_resistance", "sensitivity_summary", "bandit_strategies",
-                 "fidelity", "gate_errors"):
+                 "fidelity", "gate_errors", "gate_breakdown", "constraint_study", "constraint_differences",
+                 "gate_sensitivity"):
         for ext in (".csv", ".tex"):
             src = run / "tables" / f"{name}{ext}"
             if src.exists() and src.resolve() != (tabs / src.name).resolve():
                 shutil.copyfile(src, tabs / src.name)
+            if full and name.startswith(("gate_", "constraint_")) and (full / "tables" / src.name).exists():
+                shutil.copyfile(full / "tables" / src.name, tabs / f"{name}_full{ext}")
     if (run / "tables" / "poisoning_resistance.csv").exists():
         plot_poisoning(pd.read_csv(run / "tables" / "poisoning_resistance.csv"), figs / "poisoning_resistance")
     if (run / "hypotheses.json").exists():
         hyp = json.loads((run / "hypotheses.json").read_text(encoding="utf-8"))
-        write_table(hypotheses_table(hyp), tabs / "hypotheses", "%.4g")
+        t = hypotheses_table(hyp)
+        if full and (full / "hypotheses.json").exists():  # the full run holds the scan block only, so it tests H8 only
+            f = hypotheses_table(json.loads((full / "hypotheses.json").read_text(encoding="utf-8")))
+            t = pd.concat([t, f[f.H == "H8"].assign(H="H8 (full run)")], ignore_index=True)
+        write_table(t, tabs / "hypotheses", "%.4g")
     write_table(clean_vs_published(run, out / "tables" / "clean_vs_published.csv"), tabs / "clean_vs_published_all", "%.4f")
     base = out / "baselines" / "tool_comparison.csv"
     if base.exists():
@@ -200,7 +218,7 @@ def build(run: str | Path, out: str | Path = "outputs/paper_v2", mode: str = "fa
     from arena.artifact import write_artifact_info
 
     write_artifact_info(run, out)
-    results_macros(run, out / "results_macros.tex")
+    results_macros(run, out / "results_macros.tex", full)
     label = "exploratory CPU fast-mode run" if mode == "fast" else "confirmatory full-mode run"
     run_tex = run.as_posix().replace("_", r"\_")
     (out / "paper_run.tex").write_text(
@@ -208,6 +226,167 @@ def build(run: str | Path, out: str | Path = "outputs/paper_v2", mode: str = "fa
         + r"\newcommand{\paperrun}{" + label + "}\n"
         + r"\newcommand{\paperrundir}{\texttt{" + run_tex + "}}\n", encoding="utf-8")
     return made
+
+
+_BUDGET_WORDS = {0.01: "One", 0.05: "Five", 0.10: "Ten", 0.25: "TwentyFive", 0.50: "Fifty", 1.0: "Hundred"}
+_EPS_WORDS = {0.1: "Small", 0.3: "Mid", 1.0: "Large"}
+_CAP_WORDS = {100: "Lo", 1000: "Hi"}
+_METHOD_WORDS = {"art_default": "Art", "art_filter": "ArtFilter", "art_project": "ArtProject", "arena_off": "Off", "arena_on": "On",
+                 "arena_best": "Best", "caa": "Caa", "caa_full": "CaaFull"}
+_ATTACK_WORDS = {"fgsm": "Fgsm", "pgd": "Pgd", "square": "Square", "hopskipjump": "Hsj", "ensemble": "All"}
+
+
+def _count(k: Any, n: Any) -> str:
+    return f"{int(k)}/{int(n)}" if n else "--"
+
+
+def _constraint_table(run: Path, full: Path | None, name: str) -> pd.DataFrame | None:
+    """Constraint results of the full run when there is one; CAA was only run in the laptop protocol, so its rows
+    (and ARENA's on the same rows) always come from `run`. The two runs are never averaged."""
+    src = run / "tables" / f"{name}.csv"
+    if not src.exists():
+        return None
+    d = pd.read_csv(src)
+    if full is None or not (full / "tables" / f"{name}.csv").exists():
+        return d
+    f = pd.read_csv(full / "tables" / f"{name}.csv")
+
+    def caa(t: pd.DataFrame) -> pd.Series:
+        return t.left.eq("arena_best") if "left" in t else t.method.str.startswith("caa")
+
+    return pd.concat([f[~caa(f)], d[caa(d)]], ignore_index=True)
+
+
+def release_tables(run: Path, tabs: Path, full: Path | None = None) -> list[str]:
+    """Compact paper tables for the release-testing questions, and their macros (counts and percentages).
+    With a `full` run, constraint results come from it and its scan decisions are added next to those of `run`."""
+    lines = _gate_tables(run, tabs, "gate")
+    if full is not None:
+        lines += _gate_tables(full, tabs, "fullgate") + _full_scan_macros(full)
+    return lines + _constraint_tables(run, tabs, full) + _weight_tables(run, tabs)
+
+
+def tau_interval_over_bases(rows: pd.DataFrame, n_boot: int = 2000, seed: int = 0) -> tuple[float, float]:
+    """Secondary (post hoc) interval for H8. The registered one resamples model runs, which treats seeds of one model as
+    independent; this one resamples base models with all their seeds."""
+    from arena.fidelity import _tau
+
+    groups = [g[["reference_severity", "scan_severity"]].to_numpy()
+              for _, g in rows.groupby(rows.model_id.str.replace(r"/s\d+", "", regex=True))]
+    rng = np.random.default_rng(seed)
+    boots = []
+    for _ in range(n_boot):
+        d = np.concatenate([groups[i] for i in rng.integers(0, len(groups), len(groups))])
+        boots.append(_tau(d[:, 0], d[:, 1]))
+    return float(np.nanquantile(boots, 0.025)), float(np.nanquantile(boots, 0.975))
+
+
+def _full_scan_macros(full: Path) -> list[str]:
+    """H8 on the full run, and which models its scans at 10% of the budget miss."""
+    lines: list[str] = []
+    hyp, rows, scans = full / "hypotheses.json", full / "tables" / "fidelity_rows.csv", full / "tables" / "gate_scans.csv"
+    if hyp.exists() and rows.exists():
+        h = next(h for h in json.loads(hyp.read_text(encoding="utf-8"))["hypotheses"] if h["id"] == "H8")
+        d = pd.read_csv(rows)
+        low, high = tau_interval_over_bases(d[(d.budget_frac == 0.10) & (d.strategy == h["strategy"])])
+        lines += [_macro("fullEightEffect", h["effect"]), _macro("fullEightLow", h["ci_low"]), _macro("fullEightHigh", h["ci_high"]),
+                  _macro("fullEightVerdict", h["verdict"]), _macro("fullEightBaseLow", low), _macro("fullEightBaseHigh", high)]
+    if scans.exists():
+        d = pd.read_csv(scans)
+        d = d[(d.budget_frac == 0.10) & (d.strategy != "round_robin") & (d.policy == "as_run")]
+        missed = {b: d[(d.reference_severity >= t) & ((d.scan_severity < t) | ~d.ran)] for b, t in (("high", 7.0), ("medium", 4.0))}
+        lines += [_macro("fullTenMissedDefendedFashion", int(missed["high"].base_model.str.startswith("fashion_mnist/resnet18+").sum())),
+                  _macro("fullTenMissedFraud", int(missed["medium"].base_model.str.startswith("credit_fraud/").sum()))]
+    return lines
+
+
+def _gate_tables(run: Path, tabs: Path, prefix: str) -> list[str]:
+    lines: list[str] = []
+    src = run / "tables" / "gate_breakdown.csv"
+    if src.exists():
+        g = pd.read_csv(src)
+        g = g[g.strategy != "round_robin"]
+        for x in g.itertuples():
+            k = f"{prefix}{x.band.title()}{x.scope.title()}{_BUDGET_WORDS[x.budget_frac]}{'Run' if x.policy == 'as_run' else 'Fit'}"
+            lines += [_macro(k + "Missed", _count(x.fn, x.tp + x.fn)), _macro(k + "Blocked", _count(x.fp, x.fp + x.tn)),
+                      _macro(k + "None", _count(x.no_result, x.n_scans)), _macro(k + "Pass", float(100 * x.false_pass_rate)),
+                      _macro(k + "PassLow", float(100 * x.false_pass_low)), _macro(k + "PassHigh", float(100 * x.false_pass_high)),
+                      _macro(k + "Precision", float(x.precision)), _macro(k + "Recall", float(x.recall)),
+                      _macro(k + "Models", int(x.n_models)), _macro(k + "BadModels", int(x.n_bad_models))]
+        rows = []
+        for (scope, f), h in g.groupby(["scope", "budget_frac"], sort=False):
+            r: dict[str, Any] = {"targets": scope, "budget": f"{100 * f:.0f}%"}
+            for band, b_ in (("high", "H"), ("medium", "M")):
+                b = h[h.band == band].set_index("policy")
+                a, fit = b.loc["as_run"], b.loc["fitted"]
+                if band == "high":
+                    r["none"] = _count(a.no_result, a.n_scans)
+                r |= {f"{b_} pass": _count(a.fn, a.tp + a.fn), f"{b_} fitted": _count(fit.fn, fit.tp + fit.fn),
+                      f"{b_} fail": _count(a.fp, a.fp + a.tn), f"{b_} prec.": a.precision, f"{b_} rec.": a.recall}
+            rows.append(r)
+        write_table(pd.DataFrame(rows), tabs / f"{prefix}_paper", "%.2f")
+    return lines
+
+
+def _constraint_tables(run: Path, tabs: Path, full: Path | None) -> list[str]:
+    lines: list[str] = []
+    c = _constraint_table(run, full, "constraint_study")
+    if c is not None:
+        for x in c[c.cap > 0].itertuples():
+            k = f"cs{_ATTACK_WORDS.get(x.attack, 'Caa')}{_METHOD_WORDS[x.method]}{_EPS_WORDS[x.epsilon]}{_CAP_WORDS[x.cap]}"
+            lines += [_macro(k + "Raw", float(100 * x.raw_success)), _macro(k + "Rows", float(100 * x.valid_rows)),
+                      _macro(k + "Valid", float(100 * x.valid_success))]
+        c = c[(c.cap == c.cap.max()) & c.attack.isin(_ATTACK_WORDS)]
+        rows = []
+        for (atk, eps), h in c.groupby(["attack", "epsilon"]):
+            m = h.set_index("method")
+
+            def pct(meth: str, col: str, m: pd.DataFrame = m) -> float:
+                return float(100 * m.loc[meth, col]) if meth in m.index else np.nan
+
+            rows.append({"attack": atk, "eps": f"{eps:g}", "ART raw": pct("art_default", "raw_success"),
+                         "ART": pct("art_default", "valid_success"), "+filter": pct("art_filter", "valid_success"),
+                         "+proj.": pct("art_project", "valid_success"), "off raw": pct("arena_off", "raw_success"),
+                         "off": pct("arena_off", "valid_success"), "on": pct("arena_on", "valid_success")})
+        write_table(pd.DataFrame(rows), tabs / "constraint_paper", "%.1f")
+    q = _constraint_table(run, full, "constraint_rows")
+    if q is not None:
+        q = q[q.cap > 0]
+        lines += [_macro("csOvershoot", float(100 * max(0.0, (q.queries_per_row / q.cap).max() - 1))),
+                  _macro("csCaaRuns", int((q.method == "caa").sum() // (q.epsilon.nunique() * q.cap.nunique())))]
+    d = _constraint_table(run, full, "constraint_differences")
+    if d is not None:
+        for x in d.itertuples():
+            k = f"cd{_METHOD_WORDS[x.left]}{_METHOD_WORDS[x.right]}{_ATTACK_WORDS[x.attack]}{_EPS_WORDS[x.epsilon]}{_CAP_WORDS[x.cap]}"
+            lines += [_macro(k, float(100 * x.difference)), _macro(k + "Low", float(100 * x.ci_low)), _macro(k + "High", float(100 * x.ci_high)),
+                      _macro(k + "Left", float(100 * x.valid_left)), _macro(k + "Right", float(100 * x.valid_right)),
+                      _macro(k + "LeftQ", int(round(x.queries_left))), _macro(k + "RightQ", int(round(x.queries_right)))]
+        d = d[d.left == "arena_best"]
+        if len(d):
+            write_table(pd.DataFrame({"CAA budget": d.right.map({"caa": "same cap", "caa_full": "authors'"}),
+                                      "eps": d.epsilon.map("{:g}".format), "cap": d.cap, "ARENA": 100 * d.valid_left,
+                                      "CAA": 100 * d.valid_right, "diff.": 100 * d.difference, "low": 100 * d.ci_low,
+                                      "high": 100 * d.ci_high, "ARENA q": d.queries_left.round().astype(int),
+                                      "CAA q": d.queries_right.round().astype(int)}), tabs / "caa_paper", "%.1f")
+    return lines
+
+
+def _weight_tables(run: Path, tabs: Path) -> list[str]:
+    lines: list[str] = []
+    src = run / "tables" / "gate_sensitivity.csv"
+    if src.exists():
+        w = pd.read_csv(src)
+        w["flips"] = w.pass_to_fail + w.fail_to_pass
+        lines.append(_macro("wsRuns", int(w.n_runs.max())))
+        for band, h in w.groupby("band"):
+            t = h.loc[h.flips.idxmax()]
+            lines += [_macro(f"ws{band.title()}MaxFlips", int(t.flips)), _macro(f"ws{band.title()}MaxPct", float(100 * t.flipped_frac)),
+                      _macro(f"ws{band.title()}Default", int(t.fail_default))]
+        p = w.pivot_table(index=["weight", "value"], columns="band", values=["pass_to_fail", "fail_to_pass"], sort=False)
+        rows = [{"weight": f"{i[0]} = {i[1]:g}", **{f"{b} {lab}": int(r[(c, b)]) for b in ("high", "medium")
+                 for c, lab in (("pass_to_fail", "+fail"), ("fail_to_pass", "+pass"))}} for i, r in p.iterrows()]
+        write_table(pd.DataFrame(rows), tabs / "weights_paper", "%d")
+    return lines
 
 
 _WORDS = {"1": "One", "2": "Two", "3": "Three", "4": "Four", "5": "Five", "6": "Six", "7": "Seven", "8": "Eight"}
@@ -291,7 +470,7 @@ def _breakdown_macros(run: Path, out: Path) -> list[str]:
     return lines
 
 
-def results_macros(run: Path, out_tex: Path) -> Path:
+def results_macros(run: Path, out_tex: Path, full: Path | None = None) -> Path:
     """LaTeX macros for every hypothesis verdict/effect/CI/p and key study numbers (no hand-typed numbers)."""
     lines = ["% Generated by `arena paper-assets` from " + run.as_posix() + "; do not edit.\n"]
     hyp_path = run / "hypotheses.json"
@@ -339,6 +518,8 @@ def results_macros(run: Path, out_tex: Path) -> Path:
                 lines += [_macro("fidTau" + name, best.kendall_tau), _macro("fidFalsePass" + name, best.false_pass_rate)]
         lines.append(_macro("fidModels", int(f.n_models.max()) if len(f) else None))
     lines += _breakdown_macros(run, out_tex.parent)
+    (out_tex.parent / "tables").mkdir(parents=True, exist_ok=True)
+    lines += release_tables(run, out_tex.parent / "tables", full)
     out_tex.parent.mkdir(parents=True, exist_ok=True)
     out_tex.write_text("".join(lines), encoding="utf-8")
     return out_tex

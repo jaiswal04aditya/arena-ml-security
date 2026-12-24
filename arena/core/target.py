@@ -153,6 +153,26 @@ class InputConstraints:
         return {"valid": total == 0, "total_violations": total, "violations": violations}
 
 
+    def valid_rows(self, X_adv: np.ndarray, X_orig: np.ndarray, tol: float = 1e-6) -> np.ndarray:
+        """Boolean mask of the rows that satisfy every constraint (row-level `check_tabular_validity`)."""
+        adv, orig = np.asarray(X_adv, dtype=np.float64), np.asarray(X_orig, dtype=np.float64)
+        d = adv.shape[1]
+        cmin, cmax = self.box(orig)
+        ok = np.all((adv >= cmin - tol) & (adv <= cmax + tol), axis=1)
+        imm = [i for i in self.immutable_indices if 0 <= i < d]
+        ok &= np.all(np.abs(adv[:, imm] - orig[:, imm]) <= tol, axis=1)
+        ints = adv[:, [i for i in self.integer_indices if 0 <= i < d]]
+        ok &= np.all(np.abs(ints - np.rint(ints)) <= tol, axis=1)
+        for idx, allowed in self.categorical_domains.items():
+            if 0 <= idx < d and allowed:
+                ok &= np.min(np.abs(adv[:, idx : idx + 1] - np.asarray(allowed, dtype=np.float64)[None, :]), axis=1) <= tol
+        for group in self.categorical_groups:
+            sub = adv[:, [g for g in group if 0 <= g < d]]
+            if sub.shape[1]:
+                ok &= np.all((np.abs(sub) <= tol) | (np.abs(sub - 1.0) <= tol), axis=1) & (np.abs(sub.sum(axis=1) - 1.0) <= tol)
+        return ok
+
+
 class QueryCounter:
     """Thread-safe query counter tracking black-box and white-box calls."""
 

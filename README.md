@@ -21,6 +21,7 @@ fixed attack suite? Does a cheap scan rank models like a full evaluation?
 ## Contents
 - [Project summary](#project-summary)
 - [Results so far](#results-so-far)
+- [For collaborators: where to pick up](#for-collaborators-where-to-pick-up)
 - [Scope](#scope-what-can-it-evaluate)
 - [Install](#install)
 - [Quickstart](#quickstart)
@@ -45,22 +46,32 @@ corruption, distribution shift, poisoning), keeps attacks realistic with data co
 adaptively, and gives each finding a 0–10 severity score that a CI pipeline can act on.
 
 **What was studied.** Eight hypotheses were tested on 9 public datasets and 19 model–dataset pairs, 8 of them published
-checkpoints. The exploratory run took about 33 hours on a laptop CPU.
+checkpoints. The exploratory run took about 39 hours on a laptop CPU. A larger full run (about 45 hours, partly on a laptop GPU)
+then repeated the two parts the paper relies on, the scan study and the constraint study, with 5–10 seeds per model.
 
 **What was found so far.**
-- One hypothesis was accepted, four were rejected and three are inconclusive.
+- In the exploratory run one hypothesis was accepted, four were rejected and three are inconclusive. The full
+  run tested H8 again and rejects it, but only just (see below).
 - Bandit search needed no fewer queries than simply running a fixed attack suite.
-- A cheap scan misses real problems: at 10% of the reference budget it passed 6 of 9 high-severity targets.
-- Data constraints matter. On the same three tabular models, 0 of 5 findings from ART's default attacks respected them,
-  against 53 of 53 for ARENA.
+- A cheap scan misses real problems. In the full run, 158 of 285 single scans at 10% of the reference budget passed a
+  high-severity target.
+- More budget does not fix that: at 100% it is still 160 of 285, because the cheap attacks are weaker. Text scans missed almost
+  every high-severity target. On images the misses were all defended models close to the limit.
+- A failing scan is good evidence: no scan in the full run wrongly failed a model at the `high` gate. The smaller laptop run had
+  5 false fails out of 20 on text, all on one model whose small reference sample put it just under the limit.
+- Data constraints matter more than the tool. On the same rows and budget, ART's default PGD flipped 51.7% of rows at 0.3σ,
+  but none with a row that could exist. Projecting ART's output onto valid rows gave 6.5%, the same as ARENA. This replaces
+  the earlier "0 of 5 against 53 of 53" comparison, which was not made on equal terms.
+- Pass/fail at the `high` gate barely depends on the severity weights (at most 2 of 49 decisions change). At `medium` up to
+  24 of 49 change.
 
-**What is next.** A confirmatory run on a GPU, a user study of the severity score, and submission of the paper
+**What is next.** The full run of the remaining experiments (H1–H7), a user study of the severity score, and submission of the paper
 (see [Paper and submission plan](#paper-and-submission-plan)).
 
 ## Results so far
 
-These come from the **exploratory fast run** on a laptop CPU. The confirmatory full run on a GPU has not been done yet, so
-treat them as preliminary. Hypotheses and thresholds were set before the runs that test them, with one disclosed exception:
+H1–H8 below come from the **exploratory fast run** on a laptop CPU. The full run has so far covered only the scan study (H8) and
+the constraint study, so treat H1–H7 as preliminary. Hypotheses and thresholds were set before the runs that test them, with one disclosed exception:
 the statistic for H6 was changed after a pilot run (see [PAPER.md](PAPER.md)).
 
 | | Claim tested | Effect [95% CI] | Needed | Verdict (Holm) |
@@ -74,9 +85,38 @@ the statistic for H6 was changed after a pilot run (see [PAPER.md](PAPER.md)).
 | H6 | UCB needs at least 40% fewer queries than a fixed suite | −0.084 [−0.554, 0.120] | > 0.4 | REJECT |
 | H7 | A max-bandit needs fewer queries than UCB | −0.026 [−0.377, 0.330] | > 0 and Holm p < 0.05 | REJECT |
 | H8 | A scan at 10% of the budget ranks models like the reference (Kendall τ) | 0.598 [0.429, 0.772] | > 0.7 (CI lower bound) | INCONCLUSIVE |
+| H8, full run | The same on 165 model runs | 0.609 [0.515, 0.699] | > 0.7 (CI lower bound) | REJECT |
 
 Most predictions were not supported, and they are reported as such. H1 compares full TextAttack recipes with a small-budget
-image attack, and H2 and H3 are each driven by one dataset. The paper source in [paper/](paper/) discusses these limits.
+image attack, and H2 and H3 are each driven by one dataset. The full-run verdict for H8 is fragile: its interval ends just below 0.7
+and treats seeds of one model as independent. Resampling the 25 base models instead gives [0.380, 0.812], which would be
+inconclusive. The paper source in [paper/](paper/) discusses these limits.
+
+## For collaborators: where to pick up
+
+**State on 24 December 2026.** Code, tests, the paper draft and the final result files are all on `main`. The paper compiles to 6
+pages including references (the SAFE-ML limit is 8 plus references).
+
+1. Install as described under [Install](#install) and run the [tests](#testing).
+2. Rebuild every table, figure and number in the paper from the stored results (seconds, no datasets needed):
+
+   ```powershell
+   arena paper-assets --run outputs/paper_v2/fast --full-run outputs/paper_v2/full --out outputs/paper_v2
+   ```
+
+3. Compile `paper/main.tex`, for example on Overleaf. Upload `paper/` and `outputs/paper_v2/` with the same folder layout. Do not
+   type results into the text: every number is a macro from `outputs/paper_v2/results_macros.tex`.
+
+| Still to do | Where |
+|---|---|
+| Full run of H1–H7 (GPU advised; long) | `arena reproduce --paper --full --resume --out outputs/paper_v2/full`; finished units are skipped |
+| User study of the severity score (no responses yet) | kit from `scripts/`, analysis with `scripts/user_study_analyse.py` |
+| Check the references marked `VERIFY` | `paper/references.bib` |
+| Test the Docker build | `docker/` |
+| Submit the paper, deadline 4 February 2027 | [Paper and submission plan](#paper-and-submission-plan) |
+
+Do not edit code in `arena/` while a run is going, and keep a laptop on mains power: on battery the CPU can drop to a small fraction of
+its speed. The registered hypotheses and thresholds in [PAPER.md](PAPER.md) must not be changed after seeing results.
 
 ## Scope: what can it evaluate?
 
@@ -147,7 +187,8 @@ can't be downloaded raises an error: ARENA never silently substitutes synthetic 
 
 ```powershell
 arena reproduce --paper --fast --resume --out outputs/paper_v2/fast    # laptop CPU; can take days
-arena paper-assets --run outputs/paper_v2/fast --out outputs/paper_v2  # figures, tables, LaTeX macros
+arena reproduce --paper --full --resume --blocks fidelity --blocks constraints --out outputs/paper_v2/full  # scan and constraint studies, GPU advised
+arena paper-assets --run outputs/paper_v2/fast --full-run outputs/paper_v2/full --out outputs/paper_v2  # figures, tables, LaTeX macros
 ```
 
 Results are saved unit by unit, so `--resume` continues after an interruption. For a quick trial, add
@@ -157,7 +198,8 @@ Results are saved unit by unit, so `--resume` continues after an interruption. F
 [Colab](https://colab.research.google.com/github/jaiswal04aditya/arena-ml-security/blob/main/notebooks/full_run_gpu.ipynb)
 or Kaggle. It creates its own Python 3.11 environment, saves to persistent storage and resumes after a disconnect.
 
-Results are not stored in this repository. A run writes these files to its `--out` folder:
+The results behind the paper are stored in [outputs/paper_v2/](outputs/paper_v2/) (`fast/` = exploratory laptop run, `full/` = full run);
+datasets, models and logs are not. A run writes these files to its `--out` folder:
 
 | File | Contents |
 |---|---|
@@ -188,11 +230,11 @@ arena scan --model outputs/ci_demo/weak_model.pkl --data outputs/ci_demo/demo_da
 ```
 
 `arena scan` exits non-zero if any finding is in the `--fail-on` band or above
-(`none|low|medium|high|critical`). It writes JSON, SARIF (for GitHub code scanning), HTML and
+(`none|low|medium|high|critical`), or if no attack could run on the model. It writes JSON, SARIF (for GitHub code scanning), HTML and
 PDF. `.github/workflows/arena-ci.yml` runs lint, the tests and a fast scan on every push to `main`.
 
-A passing scan is not proof of safety. In the exploratory run, a scan at 10% of the reference budget passed most of the
-models that the full evaluation rated high severity.
+A passing scan is not proof of safety. In the full run, 55% of the scans at 10% of the reference budget passed a model that the
+full evaluation rated high severity.
 
 ## How it works
 
@@ -268,7 +310,7 @@ configs/    notebooks/ (GPU run)    paper/ (LaTeX source)    scripts/    tests/ 
 
 ## Known limitations
 
-- The published numbers so far come from the fast run: small samples and few seeds (see [Results so far](#results-so-far)).
+- H1–H7, the severity-weight analysis and the CAA comparison come from the fast run: small samples and few seeds (see [Results so far](#results-so-far)).
 - TextFooler uses TextAttack's SBERT encoder instead of USE, because TensorFlow conflicts with the pinned packages. The
   built-in text attacks use a fixed synonym list and are weaker, so severities from them are **lower bounds**.
 - On some tabular models the backdoor trigger alone fools a clean model, so tabular poisoning severities are upper bounds.
@@ -296,13 +338,13 @@ yet.** Dates below were checked on the official pages on 22 December 2026; check
 |---|---|---|---|---|
 | 1. Target | [SAFE-ML 2027](https://conf.researchr.org/home/icst-2027/safe-ml-2027), workshop at IEEE ICST 2027, San Sebastián, 17–21 May 2027 | **4 February 2027** (AoE) | IEEE, up to 8 pages plus references (short paper: 4) | About testing the security of ML systems; proceedings in the IEEE Digital Library |
 | 2. Backup | [SiMLA 2027](https://easychair.org/cfp/SiMLA27), workshop at ACNS 2027, Egham, UK, 28 June – 1 July 2027 | 19 February 2027 | Springer LNCS, up to 20 pages, anonymous | Covers adversarial ML, poisoning and security testing of ML |
-| 3. Full study | [TMLR](https://jmlr.org/tmlr/) (journal) | none (rolling) | TMLR template, anonymous | Judges whether the evidence supports the claims, so well-supported negative results can qualify; needs the GPU run first |
+| 3. Full study | [TMLR](https://jmlr.org/tmlr/) (journal) | none (rolling) | TMLR template, anonymous | Judges whether the evidence supports the claims, so well-supported negative results can qualify; needs the full run of H1–H7 first |
 
 The paper can be under review at only one of these at a time. [IEEE SaTML 2027](https://satml.org/call-for-papers/) closed on
 29 September 2026 and [ACM AISec 2026](https://aisec.cc/) is over; their next editions are later options for the full study.
 
-Before submission: finish the GPU run or label the results as exploratory, check the references marked `VERIFY`, and compile
-the paper to check its length.
+The draft compiles to 6 pages including references and labels the laptop results as exploratory. Before submission: check the
+references marked `VERIFY`.
 
 ## Citation
 

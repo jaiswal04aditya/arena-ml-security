@@ -101,7 +101,10 @@ def test_run_paper_every_seed_complete_and_resumable(tmp_path, monkeypatch) -> N
     spec = {"modality": "tabular", "dataset": "adult", "model": "logreg", "n_tr": 400, "n_te": 150,
             "epochs": 5, "lr": 1e-3, "bs": 64}
     seeds = [1, 2, 3]  # seed 0 adds the (slow) bandit block, covered elsewhere
+    monkeypatch.setattr("arena.constraint_study.EPSILONS", (0.3,))  # the study has its own tests
+    monkeypatch.setattr("arena.constraint_study.QUERY_CAPS", (100,))
     ex.run_paper(out_dir=tmp_path, seeds=seeds, source="synthetic", specs=[spec])
+    assert len(pd.read_csv(tmp_path / "tables" / "constraint_study.csv")) > 0
     f = pd.read_csv(tmp_path / "findings.csv")
     for s in seeds:
         fs = f[f.seed == s]

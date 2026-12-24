@@ -1,0 +1,20 @@
+modality,dataset,model,source,primary_metric,clean_mean,clean_std,balanced_accuracy,majority_baseline,n_seeds,published,published_source,gap_to_published
+image,cifar10,resnet18,torchvision-cifar10,accuracy,0.78908,0.011662632635901707,0.78908,0.1,5,0.93,VERIFY: standard full-schedule ResNet-18 on CIFAR-10 (>=0.93),-0.14092000000000005
+image,cifar10,zoo:rb_sehwag2021_r18,torchvision-cifar10,accuracy,0.8459,0.0,0.8459,0.1,5,0.8459,RobustBench model_info/cifar10/Linf/Sehwag2021Proxy_R18.json,0.0
+image,cifar10,zoo:rb_standard,torchvision-cifar10,accuracy,0.9477,0.0,0.9477,0.1,5,0.9478,RobustBench model_info/cifar10/Linf/Standard.json,-9.999999999998899e-05
+image,cifar10,zoo:rb_wong2020fast,torchvision-cifar10,accuracy,0.8333999999999999,0.0,0.8333999999999999,0.1,5,0.8334,RobustBench model_info/cifar10/Linf/Wong2020Fast.json,-1.1102230246251565e-16
+image,fashion_mnist,resnet18,torchvision-fashion_mnist,accuracy,0.9154199999999999,0.0041655731898503304,0.9154199999999999,0.1,5,0.93,"VERIFY: Xiao et al. 2017 benchmark, deep CNN baselines ~0.93",-0.014580000000000148
+image,gtsrb,resnet18,torchvision-gtsrb,macro_f1,0.9442083795556357,0.019257438419621745,0.9430629639850485,0.002603737878678109,5,,none comparable,
+tabular,adult,logreg,"openml-{'name': 'adult', 'version': 2}",accuracy,0.853,0.0,0.7672861056998761,0.76075,10,0.85,VERIFY: typical Adult LR accuracy (e.g. Kohavi 1996 reports 84-86% for standard learners),0.0030000000000000027
+tabular,adult,mlp,"openml-{'name': 'adult', 'version': 2}",accuracy,0.85265,0.002363495528049715,0.7698854901411363,0.76075,10,0.85,"VERIFY: Gorishniy et al. 2021, MLP on Adult",0.002650000000000041
+tabular,adult,xgboost,"openml-{'name': 'adult', 'version': 2}",accuracy,0.8722,0.0011654755824698083,0.79842181947296,0.76075,10,0.87,"VERIFY: Gorishniy et al. 2021 (Revisiting DL for tabular data), XGBoost on Adult",0.0021999999999999797
+tabular,bank_marketing,mlp,openml-{'data_id': 1461},macro_f1,0.6129003220839274,0.0036070753205396777,0.596609786985161,0.4826025093778295,10,,none comparable,
+tabular,bank_marketing,rf,openml-{'data_id': 1461},macro_f1,0.6162076056668153,0.004139201197262378,0.5962589636313456,0.4826025093778295,10,,none comparable,
+tabular,credit_fraud,xgboost,openml-{'data_id': 1597},macro_f1,0.9475466926359951,0.015804770754624185,0.9659566326530612,0.494949494949495,10,,none comparable,
+text,ag_news,tfidf_logreg,huggingface-fancyzhx/ag_news,accuracy,0.8788,0.0,0.879261330717356,0.24500000000000002,5,0.92,"VERIFY: Zhang et al. 2015, BoW TF-IDF + multinomial LR 0.9236",-0.041200000000000014
+text,ag_news,zoo:ta_bert_ag_news,huggingface-fancyzhx/ag_news,accuracy,0.958,0.0,0.9574874696259379,0.293,5,0.95145,model card README.md,0.006549999999999945
+text,ag_news,zoo:ta_distilbert_ag_news,huggingface-fancyzhx/ag_news,accuracy,0.95,0.0,0.9487953525533401,0.293,5,0.94789,model card README.md,0.0021099999999999453
+text,imdb,tfidf_logreg,huggingface-stanfordnlp/imdb,accuracy,0.8876,0.0,0.8875971503886015,0.499,5,0.89,VERIFY: Maas et al. 2011 bag-of-words baselines ~0.88-0.89,-0.0024000000000000687
+text,imdb,zoo:ta_bert_imdb,huggingface-stanfordnlp/imdb,accuracy,0.8870000000000001,0.0,0.8867669172932331,0.475,5,0.89088,model card README.md,-0.0038799999999998835
+text,imdb,zoo:ta_distilbert_imdb,huggingface-stanfordnlp/imdb,accuracy,0.8699999999999999,0.0,0.8696741854636592,0.475,5,0.88,model card README.md,-0.01000000000000012
+text,sst2,zoo:ta_bert_sst2,huggingface-stanfordnlp/sst2,accuracy,0.9243119266055044,0.0,0.9241180432769218,0.4908256880733945,5,0.92431,eval_results_sst-2.txt,1.9266055044653285e-06
