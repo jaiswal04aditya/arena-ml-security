@@ -18,6 +18,10 @@ from arena import BANNER, DECISIONS, __version__
 from arena.core.config import load_config
 from arena.core.runner import run_train
 
+for _stream in (sys.stdout, sys.stderr):  # a Windows pipe or log file is often cp1252; show "?" instead of crashing
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(errors="replace")
+
 HELP_TEXT = f"""ARENA v{__version__} - Automated Red/Blue Evaluation Arena for ML Models ("pytest for ML security").
 
 RESPONSIBLE USE: Implements only published adversarial ML attacks and defences
@@ -233,6 +237,8 @@ def cmd_scan(
     fail_on: str = typer.Option("high", "--fail-on", help="Threshold band: none | low | medium | high | critical."),
     out: Path = typer.Option(Path("outputs/scan"), "--out", "-o", help="Output report directory."),
     target_col: Optional[str] = typer.Option(None, "--target-col", help="Target label column in CSV."),
+    immutable: list[str] = typer.Option([], "--immutable", help="Column attacks must not change, e.g. age (repeatable)."),
+    rows: int = typer.Option(60, "--rows", min=1, help="Correctly classified rows to attack; raise it for rare classes."),
     seed: int = typer.Option(42, "--seed", help="Random seed."),
 ) -> None:
     """CI-ready ML security scan returning non-zero exit code if findings meet --fail-on."""
@@ -251,7 +257,9 @@ def cmd_scan(
             fail_on=fail_on,
             out_dir=out,
             target_col=target_col,
+            immutable=immutable,
             seed=seed,
+            n_rows=rows,
         )
     except ScanInputError as exc:
         raise _usage_error(str(exc)) from exc
@@ -266,9 +274,91 @@ def cmd_scan(
         f"Reports: JSON={res['report']['json']} | SARIF={res['report']['sarif']} | "
         f"HTML={res['report']['html']} | PDF={res['report']['pdf']} ({res['report']['pdf_engine']})"
     )
+    console.print(f"Badge and summary for GitHub: {out / 'badge.svg'} | {out / 'summary.md'}")
+    _print_warnings(res["warnings"])
     if not res["passed"]:
         if not res["n_attacks_run"]:
             console.print("[red]No attack ran on this model, so the scan has no result. The gate fails closed.[/red]")
+        raise typer.Exit(code=1)
+
+
+def _print_warnings(warnings: list[str]) -> None:
+    for w in warnings:
+        console.print(f"[yellow]Note:[/yellow] {escape(w)}")
+
+
+@app.command("explain")
+def cmd_explain(
+    model: Path = typer.Option(..., "--model", "-m", help="Path to pickled/joblib model file."),
+    data: Path = typer.Option(..., "--data", "-d", help="Path to CSV evaluation dataset."),
+    epsilon: float = typer.Option(0.35, "--epsilon", "-e", min=0.001, help="Largest change per feature, in standard deviations."),
+    examples: int = typer.Option(5, "--examples", min=1, help="How many fooled rows to show."),
+    out: Path = typer.Option(Path("outputs/explain"), "--out", "-o", help="Output directory."),
+    target_col: Optional[str] = typer.Option(None, "--target-col", help="Target label column in CSV."),
+    immutable: list[str] = typer.Option([], "--immutable", help="Column attacks must not change, e.g. age (repeatable)."),
+    rows: int = typer.Option(60, "--rows", min=1, help="Correctly classified rows to attack; raise it for rare classes."),
+    seed: int = typer.Option(42, "--seed", help="Random seed."),
+) -> None:
+    """Show the smallest changes found that fool a model. The output contains rows from your CSV."""
+    from arena.insight import explain_text, run_explain
+    from arena.scanner import ScanInputError
+
+    _print_banner()
+    try:
+        res = run_explain(model, data, out, target_col=target_col, immutable=immutable, epsilon=epsilon, n_examples=examples, n_rows=rows,
+                          seed=seed)
+    except ScanInputError as exc:
+        raise _usage_error(str(exc)) from exc
+    console.print(f"[bold]{res['rows_fooled']} of {res['rows_attacked']}[/bold] correctly classified rows were fooled "
+                  f"(at most {epsilon:g} SD per feature)")
+    for ex in res["examples"]:
+        console.print(f"  row {ex['test_row']}: {escape(explain_text(ex))}")
+    if res["weak_features"]:
+        console.print("Relied on most: " + ", ".join(f"{escape(f['feature'])} ({f['fooled_rows_using_it']:.0%})" for f in res["weak_features"][:5]))
+    console.print("Still correct by strength: " + ", ".join(f"{p['epsilon']:g} SD {p['still_correct']:.0%}" for p in res["robustness_curve"]))
+    _print_warnings(res["warnings"])
+    console.print(f"Report: {res['html']}")
+
+
+@app.command("compare")
+def cmd_compare(
+    model: list[Path] = typer.Option(..., "--model", "-m", help="Model file to compare (repeat the flag)."),
+    data: Path = typer.Option(..., "--data", "-d", help="Path to CSV evaluation dataset."),
+    baseline: Optional[Path] = typer.Option(None, "--baseline", "-b", help="Current model; fail if another is clearly weaker."),
+    max_increase: float = typer.Option(0.5, "--max-increase", min=0.0, help="Severity a model may gain over the baseline."),
+    fail_on: str = typer.Option("high", "--fail-on", help="Band that fails a model when no baseline is given."),
+    out: Path = typer.Option(Path("outputs/compare"), "--out", "-o", help="Output directory."),
+    target_col: Optional[str] = typer.Option(None, "--target-col", help="Target label column in CSV."),
+    immutable: list[str] = typer.Option([], "--immutable", help="Column attacks must not change, e.g. age (repeatable)."),
+    seed: int = typer.Option(42, "--seed", help="Random seed."),
+) -> None:
+    """Rank models by severity on the same data; exit 1 if one fails the gate or regresses from --baseline."""
+    from arena.insight import compare_models
+    from arena.scanner import ScanInputError
+    from arena.scoring import normalize_threshold
+
+    _print_banner()
+    try:
+        fail_on = normalize_threshold(fail_on)
+    except ValueError as exc:
+        raise _usage_error(str(exc)) from exc
+    try:
+        res = compare_models(list(model), data, out, baseline=baseline, max_increase=max_increase, fail_on=fail_on,
+                             target_col=target_col, immutable=immutable, seed=seed)
+    except ScanInputError as exc:
+        raise _usage_error(str(exc)) from exc
+    table = Table(title=f"Least severe first (rule: {res['rule']})")
+    for col in ("Model", "Clean", "Max severity", "Band", "Worst attack", *(["vs baseline"] if baseline else []), "Result"):
+        table.add_column(col)
+    for r in res["models"]:
+        table.add_row(escape(r["model"]) + (" (baseline)" if r["is_baseline"] else ""), f"{r['clean']:.4f}", f"{r['max_severity']:.2f}",
+                      r["band"], r["worst_attack"] or "-", *([f"{r['change']:+.2f}"] if baseline else []),
+                      "[green]PASS[/green]" if r["passed"] else "[red]FAIL[/red]")
+    console.print(table)
+    for r in res["models"]:
+        _print_warnings([f"{r['model']}: {w}" for w in r["warnings"]])
+    console.print(f"Summary: {out / 'compare.md'} | {out / 'compare.json'}")
+    if not res["passed"]:
         raise typer.Exit(code=1)
 
 

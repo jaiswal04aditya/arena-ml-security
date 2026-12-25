@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>ARENA Explain - {{ model }}</title>
+  <style>
+    body { font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 28px auto; max-width: 900px; padding: 0 16px; color: #0f172a; background: #f8fafc; }
+    header { background: #0f172a; color: #f8fafc; padding: 20px 24px; border-radius: 10px; }
+    h1 { margin: 0 0 6px; font-size: 22px; } h2 { font-size: 17px; }
+    header p { margin: 0; color: #cbd5e1; font-size: 14px; }
+    section { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 20px; margin: 16px 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 7px 8px; text-align: left; }
+    .flip { font-weight: 600; } .bad { color: #b91c1c; }
+    img { max-width: 100%; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>How {{ model }} was fooled</h1>
+    <p>{{ rows_fooled }} of {{ rows_attacked }} correctly classified rows flipped with changes of at most {{ epsilon }} standard deviations per feature. Data: {{ dataset }}.</p>
+  </header>
+  {% if warnings %}<section><h2>Check these first</h2><ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul></section>{% endif %}
+  {% for e in examples %}
+  <section>
+    <h2>Test row {{ e.test_row }}: <span class="flip">{{ e.true_label }} &rarr; <span class="bad">{{ e.wrong_label }}</span></span></h2>
+    <p>The model gave the right answer {{ "%.0f"|format(100 * e.confidence_before) }}% before, and gives the wrong one {{ "%.0f"|format(100 * e.confidence_after) }}% after.</p>
+    <table><tr><th>Feature</th><th>Before</th><th>After</th><th>Size (SD)</th></tr>
+      {% for c in e.changes %}<tr><td>{{ c.feature }}</td><td>{{ c.from }}</td><td>{{ c.to }}</td><td>{{ c.size_sd }}</td></tr>{% endfor %}
+    </table>
+  </section>
+  {% else %}<section><p>No row was fooled at this strength. That is not proof of safety: try a larger <code>--epsilon</code>.</p></section>{% endfor %}
+  {% if weak_features %}
+  <section><h2>Features the attack relied on</h2>
+    <table><tr><th>Feature</th><th>Share of fooled rows that needed it</th></tr>
+      {% for f in weak_features %}<tr><td>{{ f.feature }}</td><td>{{ "%.0f"|format(100 * f.fooled_rows_using_it) }}%</td></tr>{% endfor %}
+    </table></section>{% endif %}
+  <section><h2>Accuracy against attack strength</h2><img src="robustness.png" alt="Share of rows still classified correctly at each attack strength" /></section>
+</body>
+</html>

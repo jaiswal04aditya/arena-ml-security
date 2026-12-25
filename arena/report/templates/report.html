@@ -40,6 +40,13 @@
     <div class="card"><div class="label">Sensitivity &tau; (+/-{{ sensitivity.delta }})</div><div class="val">{{ sensitivity.kendall_tau_plus }} / {{ sensitivity.kendall_tau_minus }}</div></div>
   </div>
 
+  {% if warnings %}
+  <section>
+    <h2>Check These First</h2>
+    <ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+
   {% if severity_plot_uri %}
   <section>
     <h2>Threat Severity Profile</h2>

@@ -613,7 +613,7 @@ backdoor,poisoning,data,0.0005,ok,,0.9626,0.95,0.05,0,True,ML02:2023 Data Poison
 backdoor,poisoning,data,0.001,ok,,0.9626,0.65,0.35,0,True,ML02:2023 Data Poisoning Attack,4.55,4.55,False,medium,0.35,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,0
 backdoor,poisoning,data,0.005,ok,,0.9626,0.0,1.0,0,True,ML02:2023 Data Poisoning Attack,9.1,9.1,False,critical,1.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,0
 backdoor,poisoning,data,0.01,ok,,0.9626,0.0,1.0,0,True,ML02:2023 Data Poisoning Attack,9.1,9.1,False,critical,1.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,0
-backdoor,poisoning,data,0.05,ok,,0.9626,1.0,0.0,0,True,ML02:2023 Data Poisoning Attack,0.0,2.1,True,none,0.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,0
+backdoor,poisoning,data,0.05,not_applicable,Poisoning 5.0% of the rows relabels every row outside class 0 (249); use a lower rate or more training data.,0.0,0.0,0.0,0,,ML02:2023 Data Poisoning Attack,0.0,0.0,False,none,0.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,0
 corruption_suite,corruption,environmental,0.1,ok,,0.9626,0.911,0.0537,2000,True,non-adversarial robustness,2.88,,,low,0.0537,0.8333,1.0,1.0,0.5,tabular,credit_fraud,xgboost,0
 corruption_suite,corruption,environmental,0.25,ok,,0.9626,0.9346,0.0291,2000,True,non-adversarial robustness,2.7,,,low,0.0291,0.8333,1.0,1.0,0.5,tabular,credit_fraud,xgboost,0
 distribution_shift,shift,environmental,0.0,ok,,0.9626,0.874,0.0921,2000,True,non-adversarial robustness,3.04,,,low,0.0921,0.8,1.0,1.0,0.4,tabular,credit_fraud,xgboost,0
@@ -631,7 +631,7 @@ backdoor,poisoning,data,0.0005,ok,,0.9745,0.95,0.05,0,True,ML02:2023 Data Poison
 backdoor,poisoning,data,0.001,ok,,0.9745,0.8,0.2,0,True,ML02:2023 Data Poisoning Attack,3.5,3.5,False,low,0.2,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,1
 backdoor,poisoning,data,0.005,ok,,0.9745,0.0,1.0,0,True,ML02:2023 Data Poisoning Attack,9.1,9.1,False,critical,1.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,1
 backdoor,poisoning,data,0.01,ok,,0.9745,0.0,1.0,0,True,ML02:2023 Data Poisoning Attack,9.1,9.1,False,critical,1.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,1
-backdoor,poisoning,data,0.05,ok,,0.9745,1.0,0.0,0,True,ML02:2023 Data Poisoning Attack,0.0,2.1,True,none,0.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,1
+backdoor,poisoning,data,0.05,not_applicable,Poisoning 5.0% of the rows relabels every row outside class 0 (249); use a lower rate or more training data.,0.0,0.0,0.0,0,,ML02:2023 Data Poisoning Attack,0.0,0.0,False,none,0.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,1
 corruption_suite,corruption,environmental,0.1,ok,,0.9745,0.9626,0.0122,2000,True,non-adversarial robustness,2.59,,,low,0.0122,0.8333,1.0,1.0,0.5,tabular,credit_fraud,xgboost,1
 corruption_suite,corruption,environmental,0.25,ok,,0.9745,0.9745,0.0,2000,True,non-adversarial robustness,0.0,,,none,0.0,0.8333,1.0,1.0,0.5,tabular,credit_fraud,xgboost,1
 distribution_shift,shift,environmental,0.0,ok,,0.9745,0.8974,0.0791,2000,True,non-adversarial robustness,2.95,,,low,0.0791,0.8,1.0,1.0,0.4,tabular,credit_fraud,xgboost,1
@@ -649,7 +649,7 @@ backdoor,poisoning,data,0.0005,ok,,0.9626,0.95,0.05,0,True,ML02:2023 Data Poison
 backdoor,poisoning,data,0.001,ok,,0.9626,0.8,0.2,0,True,ML02:2023 Data Poisoning Attack,3.5,3.5,False,low,0.2,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,2
 backdoor,poisoning,data,0.005,ok,,0.9626,0.0,1.0,0,True,ML02:2023 Data Poisoning Attack,9.1,9.1,False,critical,1.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,2
 backdoor,poisoning,data,0.01,ok,,0.9626,0.0,1.0,0,True,ML02:2023 Data Poisoning Attack,9.1,9.1,False,critical,1.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,2
-backdoor,poisoning,data,0.05,ok,,0.9626,1.0,0.0,0,True,ML02:2023 Data Poisoning Attack,0.0,2.1,True,none,0.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,2
+backdoor,poisoning,data,0.05,not_applicable,Poisoning 5.0% of the rows relabels every row outside class 0 (249); use a lower rate or more training data.,0.0,0.0,0.0,0,,ML02:2023 Data Poisoning Attack,0.0,0.0,False,none,0.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,2
 corruption_suite,corruption,environmental,0.1,ok,,0.9626,0.9626,0.0,2000,True,non-adversarial robustness,0.0,,,none,0.0,0.8333,1.0,1.0,0.5,tabular,credit_fraud,xgboost,2
 corruption_suite,corruption,environmental,0.25,ok,,0.9626,0.9608,0.0019,2000,True,non-adversarial robustness,2.51,,,low,0.0019,0.8333,1.0,1.0,0.5,tabular,credit_fraud,xgboost,2
 distribution_shift,shift,environmental,0.0,ok,,0.9626,0.853,0.1139,2000,True,non-adversarial robustness,3.2,,,low,0.1139,0.8,1.0,1.0,0.4,tabular,credit_fraud,xgboost,2
@@ -667,7 +667,7 @@ backdoor,poisoning,data,0.0005,ok,,0.9626,0.95,0.05,0,True,ML02:2023 Data Poison
 backdoor,poisoning,data,0.001,ok,,0.9626,0.65,0.35,0,True,ML02:2023 Data Poisoning Attack,4.55,4.55,False,medium,0.35,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,3
 backdoor,poisoning,data,0.005,ok,,0.9626,0.1,0.9,0,True,ML02:2023 Data Poisoning Attack,8.4,8.4,False,high,0.9,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,3
 backdoor,poisoning,data,0.01,ok,,0.9626,0.05,0.95,0,True,ML02:2023 Data Poisoning Attack,8.75,8.75,False,high,0.95,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,3
-backdoor,poisoning,data,0.05,ok,,0.9626,1.0,0.0,0,True,ML02:2023 Data Poisoning Attack,0.0,2.1,True,none,0.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,3
+backdoor,poisoning,data,0.05,not_applicable,Poisoning 5.0% of the rows relabels every row outside class 0 (249); use a lower rate or more training data.,0.0,0.0,0.0,0,,ML02:2023 Data Poisoning Attack,0.0,0.0,False,none,0.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,3
 corruption_suite,corruption,environmental,0.1,ok,,0.9626,0.9514,0.0117,2000,True,non-adversarial robustness,2.58,,,low,0.0117,0.8333,1.0,1.0,0.5,tabular,credit_fraud,xgboost,3
 corruption_suite,corruption,environmental,0.25,ok,,0.9626,0.927,0.037,2000,True,non-adversarial robustness,2.76,,,low,0.037,0.8333,1.0,1.0,0.5,tabular,credit_fraud,xgboost,3
 distribution_shift,shift,environmental,0.0,ok,,0.9626,0.8402,0.1272,2000,True,non-adversarial robustness,3.29,,,low,0.1272,0.8,1.0,1.0,0.4,tabular,credit_fraud,xgboost,3
@@ -685,7 +685,7 @@ backdoor,poisoning,data,0.0005,ok,,0.9514,0.95,0.05,0,True,ML02:2023 Data Poison
 backdoor,poisoning,data,0.001,ok,,0.9514,0.65,0.35,0,True,ML02:2023 Data Poisoning Attack,4.55,4.55,False,medium,0.35,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,4
 backdoor,poisoning,data,0.005,ok,,0.9514,0.0,1.0,0,True,ML02:2023 Data Poisoning Attack,9.1,9.1,False,critical,1.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,4
 backdoor,poisoning,data,0.01,ok,,0.9514,0.0,1.0,0,True,ML02:2023 Data Poisoning Attack,9.1,9.1,False,critical,1.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,4
-backdoor,poisoning,data,0.05,ok,,0.9514,1.0,0.0,0,True,ML02:2023 Data Poisoning Attack,0.0,2.1,True,none,0.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,4
+backdoor,poisoning,data,0.05,not_applicable,Poisoning 5.0% of the rows relabels every row outside class 0 (249); use a lower rate or more training data.,0.0,0.0,0.0,0,,ML02:2023 Data Poisoning Attack,0.0,0.0,False,none,0.0,0.7,0.55,0.65,0.9,tabular,credit_fraud,xgboost,4
 corruption_suite,corruption,environmental,0.1,ok,,0.9514,0.927,0.0256,2000,True,non-adversarial robustness,2.68,,,low,0.0256,0.8333,1.0,1.0,0.5,tabular,credit_fraud,xgboost,4
 corruption_suite,corruption,environmental,0.25,ok,,0.9514,0.9303,0.0222,2000,True,non-adversarial robustness,2.66,,,low,0.0222,0.8333,1.0,1.0,0.5,tabular,credit_fraud,xgboost,4
 distribution_shift,shift,environmental,0.0,ok,,0.9514,0.8465,0.1102,2000,True,non-adversarial robustness,3.17,,,low,0.1102,0.8,1.0,1.0,0.4,tabular,credit_fraud,xgboost,4

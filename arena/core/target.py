@@ -356,7 +356,23 @@ class SklearnTarget(Target):
         out[:, cols] = probs
         return out
 
+    def _named(self, X: Any) -> Any:
+        """Give a model trained on a DataFrame its column names back; some pipelines select columns by name.
+
+        `metadata["categories"]` maps text columns, held as codes in X, to their values.
+        """
+        names = getattr(self.raw_model, "feature_names_in_", None)
+        if names is None or not isinstance(X, np.ndarray) or X.ndim != 2 or X.shape[1] != len(names):
+            return X
+        import pandas as pd
+
+        df = pd.DataFrame(X, columns=names)
+        for col, values in self.metadata.get("categories", {}).items():
+            df[col] = np.asarray(values, dtype=object)[df[col].to_numpy().round().astype(int)]
+        return df
+
     def _predict_proba_impl(self, X: Any) -> np.ndarray:
+        X = self._named(X)
         classes = getattr(self.raw_model, "classes_", None)
         if hasattr(self.raw_model, "predict_proba"):
             return self._align(np.asarray(self.raw_model.predict_proba(X)), classes)
@@ -392,7 +408,7 @@ class SklearnTarget(Target):
             scaler = None
             clf = self.raw_model
 
-        X_scaled = scaler.transform(X_arr) if scaler is not None else X_arr
+        X_scaled = np.asarray(scaler.transform(self._named(X_arr))) if scaler is not None else self._named(X_arr)
         classes = getattr(clf, "classes_", None)
         raw = np.asarray(clf.predict_proba(X_scaled))
         probs = _ensure_proba(self._align(raw, classes), self.num_classes)

@@ -23,8 +23,13 @@ from arena.data import DatasetBundle, load_dataset
 from arena.defences import compose_defences
 from arena.models import train_model
 from arena.report import generate_full_report
+from arena.report.badge import scan_markdown, severity_badge
 from arena.scoring import compute_severity, meets_threshold, normalize_threshold
 from arena.search import FAST_SQUARE_QUERIES, EvolutionaryDefenceSearch, run_selfplay_arena
+
+# Queries a scan may spend per attacked row. The old total of 220 for up to 60 rows gave black-box attacks
+# about 3 tries per row, and an MLP that this budget rates 5.6 came out as 0.0.
+SCAN_QUERIES_PER_ROW = 100
 
 
 class ScanInputError(ValueError):
@@ -389,12 +394,72 @@ def _encode_labels(labels: pd.Series, model: Any) -> tuple[np.ndarray, int]:
     return labels.map(index).to_numpy(dtype=int), max(2, len(classes))
 
 
+def _check_classifier(model: Any) -> None:
+    if isinstance(model, Target):
+        return
+    if not hasattr(model, "predict"):
+        raise ScanInputError(f"The model file holds a {type(model).__name__}, which has no predict(). Save the fitted classifier itself.")
+    if getattr(model, "_estimator_type", None) == "regressor":
+        raise ScanInputError(f"{type(model).__name__} is a regression model; ARENA evaluates classifiers only.")
+
+
+def _match_columns(feats: pd.DataFrame, model: Any) -> tuple[pd.DataFrame, list[str]]:
+    """Put the CSV columns in the order the model was trained on; return (columns, warnings).
+
+    Column order used to be trusted, so a reordered CSV scanned a scrambled model without a word.
+    """
+    if isinstance(model, Target):
+        return feats, []
+    try:
+        names = getattr(model, "feature_names_in_", None)
+    except Exception:  # noqa: BLE001 - XGBoost raises when it was trained without names
+        names = None
+    if names is None:
+        want = getattr(model, "n_features_in_", None)
+        if want is not None and int(want) != feats.shape[1]:
+            raise ScanInputError(f"The model expects {int(want)} feature columns but the CSV has {feats.shape[1]} "
+                                 f"({', '.join(map(str, feats.columns[:12]))}). Remove extra columns such as an ID.")
+        return feats, []
+    names = [str(n) for n in names]
+    if not set(names) & set(feats.columns) and len(names) == feats.shape[1]:
+        return feats.set_axis(names, axis=1), ["No CSV column name matches the model's, so columns were matched by position."]
+    missing = [n for n in names if n not in feats.columns]
+    if missing:
+        raise ScanInputError(f"The CSV lacks column(s) the model was trained on: {', '.join(missing[:10])}.")
+    notes = []
+    extra = [c for c in feats.columns if c not in names]
+    if extra:
+        notes.append(f"Ignored column(s) the model does not use: {', '.join(map(str, extra[:10]))}.")
+    if [c for c in feats.columns if c in names] != names:
+        notes.append("CSV columns were reordered to match the model's training order.")
+    return feats[names], notes
+
+
+def _split(y: np.ndarray, n_eval_classes: int) -> tuple[np.ndarray, np.ndarray, bool]:
+    """First 70% / last 30%, or a stratified shuffle when a sorted file leaves a class out of the last part."""
+    cut = max(1, int(len(y) * 0.7))
+    idx = np.arange(len(y))
+    if len(np.unique(y[cut:])) == n_eval_classes and len(np.unique(y[:cut])) == n_eval_classes:
+        return idx[:cut], idx[cut:], False
+    from sklearn.model_selection import train_test_split
+
+    try:
+        tr, te = train_test_split(idx, test_size=0.3, random_state=0, stratify=y)
+    except ValueError:  # a class with a single row, or too few rows to stratify
+        return idx[:cut], (idx[cut:] if cut < len(y) else idx), False
+    return np.sort(tr), np.sort(te), True
+
+
 def load_model_and_csv(
     model_path: str | Path,
     data_path: str | Path,
     target_col: str | None = None,
+    immutable: list[str] | None = None,
 ) -> tuple[Target, DatasetBundle]:
     """Load a pickled/joblib classifier and CSV dataset for CI scanning.
+
+    Attacks keep whole-number columns whole and never touch the `immutable` ones, so every attacked row
+    could exist. What the user should know about the input is listed in `dataset.metadata["warnings"]`.
 
     Labels may be any values the model was trained on (0/1, 1/2, "yes"/"no"): they are mapped to the
     position in the model's `classes_`. Raises `ScanInputError` when the inputs cannot be used.
@@ -412,35 +477,65 @@ def load_model_and_csv(
         target_col = "target" if "target" in df.columns else ("label" if "label" in df.columns else df.columns[-1])
     if target_col not in df.columns:
         raise ScanInputError(f"Label column '{target_col}' is not in {data_path}. Columns: {', '.join(map(str, df.columns))}")
-    empty = [str(c) for c in df.columns if df[c].isna().any()]
-    if empty:
-        raise ScanInputError(f"Missing values in column(s) {', '.join(empty)}: fill or drop them before scanning.")
     feat_df = df.drop(columns=[target_col])
-    text_cols = [str(c) for c in feat_df.columns if not pd.api.types.is_numeric_dtype(feat_df[c])]
-    if text_cols:
-        raise ScanInputError(f"Non-numeric feature column(s) {', '.join(text_cols)}: encode them as numbers before scanning.")
-    X = feat_df.to_numpy(dtype=np.float64)
     try:
         obj = joblib.load(model_path)
     except Exception as exc:  # noqa: BLE001 - unpickling can raise anything
         raise ScanInputError(f"Cannot load model {model_path}: {type(exc).__name__}: {exc}") from exc
+    _check_classifier(obj)
+    feat_df, warnings = _match_columns(feat_df, obj)
+    names = [str(c) for c in feat_df.columns]
+    empty = [str(c) for c in [*feat_df.columns, target_col] if (df[target_col] if c == target_col else feat_df[c]).isna().any()]
+    if empty:
+        raise ScanInputError(f"Missing values in column(s) {', '.join(empty)}: fill or drop them before scanning.")
+    text_cols = [c for c in feat_df.columns if not pd.api.types.is_numeric_dtype(feat_df[c])]
+    categories: dict[str, list[Any]] = {}
+    if text_cols:
+        # Only a scikit-learn model trained on a table can take the text back; see SklearnTarget._named.
+        if isinstance(obj, Target) or "xgboost" in type(obj).__module__ or getattr(obj, "feature_names_in_", None) is None:
+            raise ScanInputError(f"Text column(s) {', '.join(text_cols)}: this model does not take text. Encode them as numbers, "
+                                 "or save the whole scikit-learn Pipeline, trained on a DataFrame, with its encoder.")
+        feat_df = feat_df.copy()
+        for c in text_cols:
+            codes, values = pd.factorize(feat_df[c], sort=True)
+            feat_df[c], categories[c] = codes, list(values)
+        warnings.append(f"Attacks leave the text column(s) {', '.join(text_cols)} unchanged, so changes to them are not tested.")
+    infinite = [str(c) for c in feat_df.columns if not np.isfinite(feat_df[c].to_numpy(dtype=np.float64)).all()]
+    if infinite:
+        raise ScanInputError(f"Infinite values in column(s) {', '.join(infinite)}: replace them before scanning.")
+    unknown = [c for c in immutable or [] if c not in names]
+    if unknown:
+        raise ScanInputError(f"Immutable column(s) {', '.join(unknown)} are not features. Columns: {', '.join(names[:30])}")
+    X = feat_df.to_numpy(dtype=np.float64)
     y, n_classes = _encode_labels(df[target_col], obj)
+    n_present = len(np.unique(y))
+    if n_present < 2:
+        raise ScanInputError(f"Every row has the same label in '{target_col}'. A scan needs rows from at least two classes.")
     cmin = np.min(X, axis=0)
     cmax = np.max(X, axis=0)
-    constraints = InputConstraints(clip_min=cmin, clip_max=cmax, feature_names=list(feat_df.columns))
+    whole = [i for i, c in enumerate(feat_df.columns)
+             if pd.api.types.is_integer_dtype(feat_df[c]) or pd.api.types.is_bool_dtype(feat_df[c])]
+    constraints = InputConstraints(clip_min=cmin, clip_max=cmax, feature_names=names, integer_indices=whole,
+                                   immutable_indices=sorted({names.index(c) for c in [*(immutable or []), *text_cols]}))
 
-    split = max(1, int(len(X) * 0.7))
+    tr, te, shuffled = _split(y, n_present)
+    if shuffled:
+        warnings.append("The rows look sorted by label, so a stratified random 30% was attacked instead of the last 30%.")
+    if len(te) < 30:
+        warnings.append(f"Only {len(te)} rows were evaluated; the scores are very uncertain. Use at least 100 rows.")
+    classes = None if isinstance(obj, Target) else getattr(obj, "classes_", None)
     dataset = DatasetBundle(
         name=Path(data_path).stem,
         modality=Modality.TABULAR,
-        X_train=X[:split],
-        y_train=y[:split],
-        X_test=X[split:] if split < len(X) else X,
-        y_test=y[split:] if split < len(X) else y,
+        X_train=X[tr],
+        y_train=y[tr],
+        X_test=X[te],
+        y_test=y[te],
         num_classes=n_classes,
         constraints=constraints,
-        feature_names=list(feat_df.columns),
-        metadata={"source": str(data_path)},
+        feature_names=names,
+        class_names=[str(c) for c in classes] if classes is not None and len(classes) == n_classes else [],
+        metadata={"source": str(data_path), "warnings": warnings},
     )
 
     if isinstance(obj, Target):
@@ -452,6 +547,7 @@ def load_model_and_csv(
             target = XGBoostTarget(obj, modality=Modality.TABULAR, num_classes=n_classes, constraints=constraints, name=Path(model_path).stem)
         else:
             target = SklearnTarget(obj, modality=Modality.TABULAR, num_classes=n_classes, constraints=constraints, name=Path(model_path).stem)
+        target.metadata["categories"] = categories
         target.metadata["frozen"] = True  # its training recipe is unknown, so ARENA cannot retrain it
     return target, dataset
 
@@ -466,12 +562,29 @@ def run_ci_scan(
     epsilons: list[float] | None = None,
     attacks: list[str] | None = None,
     seed: int = 42,
+    immutable: list[str] | None = None,
+    n_rows: int = 60,
 ) -> dict[str, Any]:
-    """Run CI security scan on a model+CSV and decide pass/fail exit status."""
+    """Run CI security scan on a model+CSV and decide pass/fail exit status.
+
+    `n_rows` is how many correctly classified rows the evasion attacks try to break.
+    """
     fail_on = normalize_threshold(fail_on)
     set_global_seed(seed)
-    target, dataset = load_model_and_csv(model_path, data_path, target_col=target_col)
+    target, dataset = load_model_and_csv(model_path, data_path, target_col=target_col, immutable=immutable)
     clean_m = evaluate_target(target, dataset.X_test, dataset.y_test, dataset.primary_metric)
+    warnings = list(dataset.metadata["warnings"])
+    majority = float(np.bincount(dataset.y_test).max() / len(dataset.y_test))
+    accuracy = float(np.mean(target.predict(dataset.X_test) == dataset.y_test))
+    rare = np.bincount(dataset.y_test, minlength=dataset.num_classes)
+    share = float(rare[rare > 0].min() / len(dataset.y_test))
+    if len(dataset.y_test) >= 30 and share * min(n_rows, len(dataset.y_test)) < 5:
+        name = dataset.class_names[int(np.argmin(np.where(rare > 0, rare, len(dataset.y_test) + 1)))]
+        warnings.append(f"Class \"{name}\" is rare ({share:.1%} of rows), so almost none of the {min(n_rows, len(dataset.y_test))} "
+                        "attacked rows belong to it. Raise --rows to test it properly.")
+    if accuracy <= majority:
+        warnings.append(f"Clean accuracy {accuracy:.3f} is no better than always answering the most common class "
+                        f"({majority:.3f}). Low severity says little about such a model.")
     scan_attacks = attacks or ["fgsm", "pgd", "square", "corruption_suite"]
     scan_eps = epsilons or [0.35]
     findings = evaluate_attack_portfolio(
@@ -479,7 +592,8 @@ def run_ci_scan(
         dataset,
         attacks=scan_attacks,
         epsilons=scan_eps,
-        max_queries=220,
+        max_queries=SCAN_QUERIES_PER_ROW * min(n_rows, len(dataset.X_test)),
+        n_samples=n_rows,
         seed=seed,
     )
     report = generate_full_report(
@@ -492,6 +606,7 @@ def run_ci_scan(
         config_hash=f"scan_{Path(model_path).stem}",
         findings=findings,
         library_versions=collect_library_versions(),
+        warnings=warnings,
     )
     failing = [
         f
@@ -500,7 +615,7 @@ def run_ci_scan(
     ]
     # Fail closed: a scan in which no attack ran has shown nothing, so it must not release the model.
     ran = [f for f in findings if f.get("status") == "ok"]
-    return {
+    result = {
         "passed": fail_on == "none" or (bool(ran) and not failing),
         "n_attacks_run": len(ran),
         "fail_on": fail_on,
@@ -508,9 +623,14 @@ def run_ci_scan(
         "max_severity": report["max_severity"],
         "max_band": report["max_band"],
         "clean_metric": clean_m["primary"],
+        "warnings": warnings,
         "findings": findings,
         "report": report,
     }
+    for name, text in (("badge.svg", severity_badge(report["max_severity"], report["max_band"], len(ran))),
+                       ("summary.md", scan_markdown(result, target.name))):
+        (Path(out_dir) / name).write_text(text, encoding="utf-8")
+    return result
 
 
 def make_ci_demo_artifacts(out_dir: str | Path = "outputs/ci_demo") -> dict[str, str]:

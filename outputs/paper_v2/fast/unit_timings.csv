@@ -447,7 +447,7 @@ cifar10,zoo:rb_wong2020fast,0,bandit,5504.567
 cifar10,zoo:rb_wong2020fast,0,fidelity,2901.15
 cifar10,zoo:rb_wong2020fast,0,maxbandit,205.182
 cifar10,zoo:rb_wong2020fast,0,train,14.572
-credit_fraud,xgboost,0,atk:backdoor,10.25
+credit_fraud,xgboost,0,atk:backdoor,8.343
 credit_fraud,xgboost,0,atk:corruption_suite,0.044
 credit_fraud,xgboost,0,atk:distribution_shift,0.016
 credit_fraud,xgboost,0,atk:fgsm,0.0
@@ -462,7 +462,7 @@ credit_fraud,xgboost,0,h5,0.87
 credit_fraud,xgboost,0,maxbandit,4.906
 credit_fraud,xgboost,0,train,4.881
 credit_fraud,xgboost,0,trigger_control,7.051
-credit_fraud,xgboost,1,atk:backdoor,8.665
+credit_fraud,xgboost,1,atk:backdoor,7.694
 credit_fraud,xgboost,1,atk:corruption_suite,0.055
 credit_fraud,xgboost,1,atk:distribution_shift,0.021
 credit_fraud,xgboost,1,atk:fgsm,0.0
@@ -475,7 +475,7 @@ credit_fraud,xgboost,1,fidelity,57.053
 credit_fraud,xgboost,1,h5,0.998
 credit_fraud,xgboost,1,train,5.43
 credit_fraud,xgboost,1,trigger_control,6.234
-credit_fraud,xgboost,2,atk:backdoor,8.659
+credit_fraud,xgboost,2,atk:backdoor,7.616
 credit_fraud,xgboost,2,atk:corruption_suite,0.052
 credit_fraud,xgboost,2,atk:distribution_shift,0.019
 credit_fraud,xgboost,2,atk:fgsm,0.0
@@ -488,7 +488,7 @@ credit_fraud,xgboost,2,fidelity,54.978
 credit_fraud,xgboost,2,h5,1.058
 credit_fraud,xgboost,2,train,5.266
 credit_fraud,xgboost,2,trigger_control,6.178
-credit_fraud,xgboost,3,atk:backdoor,8.723
+credit_fraud,xgboost,3,atk:backdoor,7.534
 credit_fraud,xgboost,3,atk:corruption_suite,0.051
 credit_fraud,xgboost,3,atk:distribution_shift,0.018
 credit_fraud,xgboost,3,atk:fgsm,0.0
@@ -500,7 +500,7 @@ credit_fraud,xgboost,3,constraints,109.315
 credit_fraud,xgboost,3,h5,1.04
 credit_fraud,xgboost,3,train,5.315
 credit_fraud,xgboost,3,trigger_control,6.104
-credit_fraud,xgboost,4,atk:backdoor,9.296
+credit_fraud,xgboost,4,atk:backdoor,7.63
 credit_fraud,xgboost,4,atk:corruption_suite,0.053
 credit_fraud,xgboost,4,atk:distribution_shift,0.019
 credit_fraud,xgboost,4,atk:fgsm,0.0

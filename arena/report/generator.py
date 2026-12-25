@@ -33,6 +33,7 @@ def generate_full_report(
     selfplay_rows: list[dict[str, Any]] | None = None,
     impact_weight: float = 0.7,
     sensitivity_delta: float = 0.1,
+    warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     """Generate JSON, SARIF, HTML, and PDF security reports with zero manual editing."""
     target_dir = Path(out_dir)
@@ -84,6 +85,7 @@ def generate_full_report(
         "defence_rows": defence_rows or [],
         "selfplay_rows": selfplay_rows or [],
         "library_versions": library_versions or {},
+        "warnings": warnings or [],
         "severity_plot_path": str(sev_plot),
         "severity_plot_uri": sev_plot.name,
         "pareto_plot_uri": pareto_plot.name if pareto_plot else "",

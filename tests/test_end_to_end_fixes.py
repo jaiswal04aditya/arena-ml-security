@@ -162,3 +162,26 @@ def test_show_results_does_not_create_a_database(tmp_path: Path) -> None:
     db = tmp_path / "typo.db"
     assert runner.invoke(app, ["show-results", "--db", str(db)]).exit_code == 2
     assert not db.exists()
+
+
+def test_h1_text_source_comes_from_the_stored_units():
+    from arena.experiments import _h1_text_source
+
+    def unit(block):
+        return {"block": block, "collect": [{"key": "h1|text", "seeds": [0], "data": [1.0]}]}
+
+    assert _h1_text_source([unit("atk:ta_textfooler"), {"block": "atk:textfooler"}]) == "TextAttack TextFooler"
+    assert _h1_text_source([unit("atk:textfooler")]) == "lexicon TextFooler (lower bound)"
+
+
+def test_export_only_keeps_the_original_library_versions(tmp_path, monkeypatch):
+    import json
+
+    import arena.experiments as ex
+
+    seen = {}
+    monkeypatch.setattr(ex, "load_units", lambda out: [])
+    monkeypatch.setattr(ex, "export", lambda *a, **k: seen.update(k) or {})
+    (tmp_path / "hypotheses.json").write_text(json.dumps({"library_versions": {"textattack": "0.3.11"}}), encoding="utf-8")
+    ex.export_only(tmp_path)
+    assert seen["libs"] == {"textattack": "0.3.11"}

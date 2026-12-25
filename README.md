@@ -123,7 +123,7 @@ its speed. The registered hypotheses and thresholds in [PAPER.md](PAPER.md) must
 | | Supported | Not supported |
 |---|---|---|
 | Task | **Classification** (binary and multi-class) | regression, detection, segmentation, ranking, LLM/generative models |
-| Modality | images (NCHW in [0,1]), tabular (numeric + one-hot), text (strings) | audio, video, graphs, time series (unless flattened to tabular) |
+| Modality | images (NCHW in [0,1]), tabular (numeric + one-hot; `arena scan` also takes text columns), text (strings) | audio, video, graphs, time series (unless flattened to tabular) |
 | Frameworks | scikit-learn, XGBoost, PyTorch, ONNX, Hugging Face sequence classifiers, any `predict_proba` callable (`CallableTarget`) | — |
 | `arena scan` CLI | tabular models pickled with joblib + a CSV | image/text models: use the Python API or the dashboard |
 
@@ -183,6 +183,8 @@ The first run downloads the dataset into `data_cache/`. Real data is the default
 can't be downloaded raises an error: ARENA never silently substitutes synthetic data. Set
 `data.source: synthetic` in a config only for offline smoke tests.
 
+**Try it on a sample project.** [examples/](examples/) has four complete ones: loan approval, fraud, spam text and digit images.
+
 ## Reproduce the paper
 
 ```powershell
@@ -232,6 +234,28 @@ arena scan --model outputs/ci_demo/weak_model.pkl --data outputs/ci_demo/demo_da
 `arena scan` exits non-zero if any finding is in the `--fail-on` band or above
 (`none|low|medium|high|critical`), or if no attack could run on the model. It writes JSON, SARIF (for GitHub code scanning), HTML and
 PDF. `.github/workflows/arena-ci.yml` runs lint, the tests and a fast scan on every push to `main`.
+
+**See how a model breaks.** `arena explain` finds rows the model gets right and shows the smallest change found that fools it.
+On a random forest trained on five numeric columns of Adult, it reports:
+
+```text
+18 of 60 correctly classified rows were fooled (at most 0.35 SD per feature)
+  row 21: hours-per-week 48 -> 44: ">50K" becomes "<=50K"
+  row 15: age 48 -> 53: "<=50K" becomes ">50K"
+```
+
+It also writes an HTML page with the features the attack relied on and accuracy against attack strength. Whole-number columns stay
+whole, and `--immutable age` protects a column. The output contains rows from your CSV, so treat it like the data itself.
+
+**Compare models before a release.** `arena compare` scans several models on the same rows and ranks them. With `--baseline` it exits
+with code 1 when a new model is clearly weaker than the current one:
+
+```powershell
+arena explain --model outputs/ci_demo/weak_model.pkl --data outputs/ci_demo/demo_data.csv
+arena compare --model outputs/ci_demo/weak_model.pkl --baseline outputs/ci_demo/hardened_model.pkl --data outputs/ci_demo/demo_data.csv
+```
+
+Every scan also writes `badge.svg` (the measured severity) and `summary.md`, which the CI workflow shows on the run page.
 
 A passing scan is not proof of safety. In the full run, 55% of the scans at 10% of the reference budget passed a model that the
 full evaluation rated high severity.
@@ -299,13 +323,14 @@ arena/
   scoring/          severity, trade-off index, statistics, per-family tables
   report/           templates, plots, SARIF, PDF
   scanner.py        the `arena scan` CI gate
+  insight.py        `arena explain` and `arena compare`
   fidelity.py       cheap scan vs reference evaluation (H8)
   experiments.py    paper matrix, resumable runner, H1–H8 tests
   ablations.py      ablation studies
   paper_assets.py   paper figures, tables and LaTeX macros
   cli.py            command line
   dashboard/        Streamlit app
-configs/    notebooks/ (GPU run)    paper/ (LaTeX source)    scripts/    tests/    docker/
+configs/    examples/ (sample projects)    notebooks/ (GPU run)    paper/ (LaTeX source)    scripts/    tests/    docker/
 ```
 
 ## Known limitations
@@ -319,6 +344,15 @@ configs/    notebooks/ (GPU run)    paper/ (LaTeX source)    scripts/    tests/ 
 - Transformer checkpoints are frozen, so poisoning them is reported as "not applicable".
   Poisoning on text is measured on TF-IDF+LR.
 - Query counting for BPDA charges gradient calls to the undefended base model.
+- **Attack budget error in the stored fast run (fixed in the code; these units are not yet rerun).** Choosing which rows to attack was charged to
+  the attack budget. The scan and constraint studies choose their rows beforehand and are not affected. The three RobustBench models
+  were: Square made about 10 of its 30 planned steps, so their image severity in H1 is too low. H1 stays ACCEPT without those
+  models (1.657 [0.034, 3.254]). If Square were as strong there as white-box PGD, the most it could plausibly reach, H1 would be
+  inconclusive (1.422 [−0.285, 3.122]). Both intervals are before Holm correction. Rerun those units before relying on H1.
+- **Parts of the fast run were redone on 25 December 2026** after bug fixes: the credit-fraud backdoor units (the 5% rate relabels every
+  fraud row, so it is now "not applicable" instead of severity 0), the defence search (some stacked defences were silently
+  dropped) and self-play (its adaptive attack stopped after one step). They ran on a different computer, where networks train slightly
+  differently, so undefended accuracies in the defence search moved a little too. No number used in the paper text changed.
 
 ## Testing
 

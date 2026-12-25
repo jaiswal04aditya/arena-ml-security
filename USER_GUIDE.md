@@ -231,6 +231,8 @@ The examples below write `arena` for short. Either activate the environment firs
 |---|---|---|
 | See ARENA working, with no setup | `arena dashboard` | under 10 s (tabular), about a minute (image) |
 | Check one of my own tabular models, pass/fail | `arena scan --model … --data …` | under a minute |
+| See which small changes fool my model | `arena explain --model … --data …` | under a minute |
+| Rank models, or block one that got weaker | `arena compare --model … --baseline … --data …` | under a minute |
 | Train a baseline from a config | `arena train --config … --fast` | seconds to minutes |
 | Attack it and get a severity report | `arena attack --config … --fast` | about 1–10 min |
 | Find the best defences | `arena defend --config … --fast` | minutes |
@@ -279,8 +281,8 @@ arena scan --model outputs/ci_demo/weak_model.pkl --data outputs/ci_demo/demo_da
 echo $LASTEXITCODE
 ```
 
-The exit code is **1** (blocked, maximum severity 7.00, high). Run the same command on
-`hardened_model.pkl` and the exit code is **0** (passes, maximum severity 2.92, low).
+The exit code is **1** (blocked, maximum severity 7.25, high). Run the same command on
+`hardened_model.pkl` and the exit code is **0** (passes, maximum severity 5.01, medium).
 
 On your own model:
 
@@ -293,7 +295,35 @@ start outputs\my_scan\report.html
 that band **or higher**. Use `none` to only report and never fail.
 
 Exit codes: **0** passed, **1** blocked by the gate, **2** the scan could not start (unknown `--fail-on` value, missing file
-or column, empty cells, text features). Labels can be any values the model was trained on, such as 0/1, 1/2 or yes/no.
+or column, empty cells, text columns the model cannot take). Labels can be any values the model was trained on, such as 0/1, 1/2 or yes/no.
+
+If the model was trained on a table with column names, ARENA matches the CSV columns by name, so their order does not matter and
+extra columns are ignored. Whole-number columns stay whole during attacks. Add `--immutable age` (repeatable) for columns an
+attacker cannot change. Text columns such as a job type work if you saved the whole scikit-learn Pipeline, trained on a DataFrame, with its encoder. Attacks
+leave them unchanged. By default 60 rows are attacked; use `--rows 400` or more when one class is rare, as in fraud data. Lines
+starting with **Note** tell you when a result needs care, for example with very few rows or a model
+that is no better than guessing.
+
+### 12.1 See what fools the model
+
+```powershell
+arena explain --model outputs/ci_demo/weak_model.pkl --data outputs/ci_demo/demo_data.csv
+start outputs\explain\explain.html
+```
+
+Each line is a row the model got right, and the smallest change found that makes it wrong. `--epsilon` sets the largest change per
+feature, in standard deviations (default 0.35). The report also lists the features the attack relied on and how accuracy falls as
+attacks get stronger. It contains rows from your CSV, so do not share it if the data is private.
+
+### 12.2 Compare models
+
+```powershell
+arena compare --model outputs/ci_demo/weak_model.pkl --model outputs/ci_demo/hardened_model.pkl --data outputs/ci_demo/demo_data.csv
+```
+
+Models are ranked with the least severe first. With `--baseline current.pkl` the exit code is 1 if another model's maximum severity
+is more than 0.5 above the baseline's (change this with `--max-increase`). The dashboard tab **Explain & Compare** does both without
+the command line.
 
 To run it in GitHub Actions, see `.github/workflows/arena-ci.yml`. It lints, runs the tests and
 then runs a fast scan. Upload `report.sarif` to show the findings in GitHub code scanning.
@@ -424,6 +454,8 @@ for f in findings:
           f["severity_band"], f["status"])
 ```
 
+To test a model on **your own** text or images, start from `examples/spam_text.py` or `examples/digits_image.py`.
+
 A model with no gradient function only gets black-box, corruption and shift attacks. To unlock
 white-box attacks, pass `gradient_fn=`, or use the ready-made `PyTorchTarget`, `SklearnTarget`,
 `XGBoostTarget`, `ONNXTarget` or `HuggingFaceTextTarget` in `arena/core/target.py`.
@@ -440,6 +472,7 @@ white-box attacks, pass `gradient_fn=`, or use the ready-made `PyTorchTarget`, `
 | `report.pdf` | The same as a PDF | Sharing and printing |
 | `report.json` | Every number, machine-readable | Scripts, dashboards |
 | `report.sarif` | Findings in the GitHub code-scanning format | CI |
+| `badge.svg`, `summary.md` | Severity badge and short summary (from `arena scan`) | GitHub README or pull request |
 | `severity.png` | Severity bar per attack | Slides |
 | `pareto.png` | Defence stacks: clean versus robust accuracy | Choosing a defence |
 | `selfplay.png` | Robust accuracy and severity per self-play round | Showing the adaptive attack |
