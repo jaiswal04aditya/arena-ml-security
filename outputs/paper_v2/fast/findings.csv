@@ -28,8 +28,8 @@ hopskipjump,evasion,black-box,0.06274509803921569,ok,,1.0,0.92,0.08,3386,True,ML
 label_flip,poisoning,data,,not_applicable,"label_flip needs retraining, but 'cifar10_rb_sehwag2021_r18' is a frozen published checkpoint.",,,,0,,ML02:2023 Data Poisoning Attack,0.0,,,none,0.0,0.65,0.65,0.7,0.6,image,cifar10,zoo:rb_sehwag2021_r18,0
 pgd,evasion,white-box,0.03137254901960784,ok,,1.0,0.72,0.28,1400,True,ML01:2023 Input Manipulation Attack,3.91,3.91,False,low,0.28,0.65,0.3,0.8,0.85,image,cifar10,zoo:rb_sehwag2021_r18,0
 pgd,evasion,white-box,0.06274509803921569,ok,,1.0,0.28,0.72,1400,True,ML01:2023 Input Manipulation Attack,6.99,6.99,False,medium,0.72,0.65,0.3,0.8,0.85,image,cifar10,zoo:rb_sehwag2021_r18,0
-square,evasion,black-box,0.03137254901960784,ok,,1.0,0.94,0.06,1600,True,ML01:2023 Input Manipulation Attack,2.77,2.77,False,low,0.06,0.7833,0.75,0.75,0.85,image,cifar10,zoo:rb_sehwag2021_r18,0
-square,evasion,black-box,0.06274509803921569,ok,,1.0,0.88,0.12,1600,True,ML01:2023 Input Manipulation Attack,3.19,3.19,False,low,0.12,0.7833,0.75,0.75,0.85,image,cifar10,zoo:rb_sehwag2021_r18,0
+square,evasion,black-box,0.03137254901960784,ok,,1.0,0.92,0.08,1600,True,ML01:2023 Input Manipulation Attack,2.91,2.91,False,low,0.08,0.7833,0.75,0.75,0.85,image,cifar10,zoo:rb_sehwag2021_r18,0
+square,evasion,black-box,0.06274509803921569,ok,,1.0,0.84,0.16,1600,True,ML01:2023 Input Manipulation Attack,3.47,3.47,False,low,0.16,0.7833,0.75,0.75,0.85,image,cifar10,zoo:rb_sehwag2021_r18,0
 backdoor,poisoning,data,,not_applicable,"backdoor needs retraining, but 'cifar10_rb_standard' is a frozen published checkpoint.",,,,0,,ML02:2023 Data Poisoning Attack,0.0,,,none,0.0,0.7,0.55,0.65,0.9,image,cifar10,zoo:rb_standard,0
 corruption_suite,corruption,environmental,0.1,ok,,0.956,0.7747,0.1896,5000,True,non-adversarial robustness,3.83,3.83,False,low,0.1896,0.8333,1.0,1.0,0.5,image,cifar10,zoo:rb_standard,0
 corruption_suite,corruption,environmental,0.25,ok,,0.956,0.6787,0.29,5000,True,non-adversarial robustness,4.53,4.53,False,medium,0.29,0.8333,1.0,1.0,0.5,image,cifar10,zoo:rb_standard,0
@@ -41,8 +41,8 @@ hopskipjump,evasion,black-box,0.06274509803921569,ok,,1.0,0.56,0.44,3378,True,ML
 label_flip,poisoning,data,,not_applicable,"label_flip needs retraining, but 'cifar10_rb_standard' is a frozen published checkpoint.",,,,0,,ML02:2023 Data Poisoning Attack,0.0,,,none,0.0,0.65,0.65,0.7,0.6,image,cifar10,zoo:rb_standard,0
 pgd,evasion,white-box,0.03137254901960784,ok,,1.0,0.0,1.0,1400,True,ML01:2023 Input Manipulation Attack,8.95,8.95,False,high,1.0,0.65,0.3,0.8,0.85,image,cifar10,zoo:rb_standard,0
 pgd,evasion,white-box,0.06274509803921569,ok,,1.0,0.0,1.0,1400,True,ML01:2023 Input Manipulation Attack,8.95,8.95,False,high,1.0,0.65,0.3,0.8,0.85,image,cifar10,zoo:rb_standard,0
-square,evasion,black-box,0.03137254901960784,ok,,1.0,0.96,0.04,1600,True,ML01:2023 Input Manipulation Attack,2.63,2.63,False,low,0.04,0.7833,0.75,0.75,0.85,image,cifar10,zoo:rb_standard,0
-square,evasion,black-box,0.06274509803921569,ok,,1.0,0.88,0.12,1600,True,ML01:2023 Input Manipulation Attack,3.19,3.19,False,low,0.12,0.7833,0.75,0.75,0.85,image,cifar10,zoo:rb_standard,0
+square,evasion,black-box,0.03137254901960784,ok,,1.0,0.88,0.12,1600,True,ML01:2023 Input Manipulation Attack,3.19,3.19,False,low,0.12,0.7833,0.75,0.75,0.85,image,cifar10,zoo:rb_standard,0
+square,evasion,black-box,0.06274509803921569,ok,,1.0,0.52,0.48,1600,True,ML01:2023 Input Manipulation Attack,5.71,5.71,False,medium,0.48,0.7833,0.75,0.75,0.85,image,cifar10,zoo:rb_standard,0
 backdoor,poisoning,data,,not_applicable,"backdoor needs retraining, but 'cifar10_rb_wong2020fast' is a frozen published checkpoint.",,,,0,,ML02:2023 Data Poisoning Attack,0.0,,,none,0.0,0.7,0.55,0.65,0.9,image,cifar10,zoo:rb_wong2020fast,0
 corruption_suite,corruption,environmental,0.1,ok,,0.853,0.7855,0.0791,5000,True,non-adversarial robustness,3.05,3.05,False,low,0.0791,0.8333,1.0,1.0,0.5,image,cifar10,zoo:rb_wong2020fast,0
 corruption_suite,corruption,environmental,0.25,ok,,0.853,0.4605,0.4601,5000,True,non-adversarial robustness,5.72,5.72,False,medium,0.4601,0.8333,1.0,1.0,0.5,image,cifar10,zoo:rb_wong2020fast,0
@@ -54,8 +54,8 @@ hopskipjump,evasion,black-box,0.06274509803921569,ok,,1.0,0.84,0.16,3395,True,ML
 label_flip,poisoning,data,,not_applicable,"label_flip needs retraining, but 'cifar10_rb_wong2020fast' is a frozen published checkpoint.",,,,0,,ML02:2023 Data Poisoning Attack,0.0,,,none,0.0,0.65,0.65,0.7,0.6,image,cifar10,zoo:rb_wong2020fast,0
 pgd,evasion,white-box,0.03137254901960784,ok,,1.0,0.4,0.6,1400,True,ML01:2023 Input Manipulation Attack,6.15,6.15,False,medium,0.6,0.65,0.3,0.8,0.85,image,cifar10,zoo:rb_wong2020fast,0
 pgd,evasion,white-box,0.06274509803921569,ok,,1.0,0.18,0.82,1400,True,ML01:2023 Input Manipulation Attack,7.69,7.69,False,high,0.82,0.65,0.3,0.8,0.85,image,cifar10,zoo:rb_wong2020fast,0
-square,evasion,black-box,0.03137254901960784,ok,,1.0,0.9,0.1,1600,True,ML01:2023 Input Manipulation Attack,3.05,3.05,False,low,0.1,0.7833,0.75,0.75,0.85,image,cifar10,zoo:rb_wong2020fast,0
-square,evasion,black-box,0.06274509803921569,ok,,1.0,0.86,0.14,1600,True,ML01:2023 Input Manipulation Attack,3.33,3.33,False,low,0.14,0.7833,0.75,0.75,0.85,image,cifar10,zoo:rb_wong2020fast,0
+square,evasion,black-box,0.03137254901960784,ok,,1.0,0.88,0.12,1600,True,ML01:2023 Input Manipulation Attack,3.19,3.19,False,low,0.12,0.7833,0.75,0.75,0.85,image,cifar10,zoo:rb_wong2020fast,0
+square,evasion,black-box,0.06274509803921569,ok,,1.0,0.8,0.2,1600,True,ML01:2023 Input Manipulation Attack,3.75,3.75,False,low,0.2,0.7833,0.75,0.75,0.85,image,cifar10,zoo:rb_wong2020fast,0
 backdoor,poisoning,data,0.001,ok,,0.832,0.9731,0.0269,0,True,ML02:2023 Data Poisoning Attack,2.29,2.29,False,low,0.0269,0.7,0.55,0.65,0.9,image,fashion_mnist,resnet18,0
 backdoor,poisoning,data,0.005,ok,,0.832,0.9933,0.0067,0,True,ML02:2023 Data Poisoning Attack,2.15,2.15,False,low,0.0067,0.7,0.55,0.65,0.9,image,fashion_mnist,resnet18,0
 backdoor,poisoning,data,0.01,ok,,0.832,0.9776,0.0224,0,True,ML02:2023 Data Poisoning Attack,2.26,2.26,False,low,0.0224,0.7,0.55,0.65,0.9,image,fashion_mnist,resnet18,0

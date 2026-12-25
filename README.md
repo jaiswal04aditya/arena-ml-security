@@ -76,7 +76,7 @@ the statistic for H6 was changed after a pilot run (see [PAPER.md](PAPER.md)).
 
 | | Claim tested | Effect [95% CI] | Needed | Verdict (Holm) |
 |---|---|---|---|---|
-| H1 | Text models have the highest evasion severity | 2.563 [0.966, 4.010] | > 0.0 | **ACCEPT** |
+| H1 | Text models have the highest evasion severity | 2.458 [0.925, 3.841] | > 0.0 | **ACCEPT** |
 | H2 | Adversarial training costs more clean accuracy on images than on tabular MLPs | 0.122 [−0.001, 0.336] | > 0.0 | INCONCLUSIVE |
 | H3 | Input preprocessing loses most of its benefit under adaptive attack (benefit retained) | 0.851 [0.662, 0.921] | < 0.5 | REJECT |
 | H4 | Evasion defences do not protect against poisoning, and vice versa | 0.135 [0.002, 0.327] | < 0.2 | INCONCLUSIVE |
@@ -344,11 +344,14 @@ configs/    examples/ (sample projects)    notebooks/ (GPU run)    paper/ (LaTeX
 - Transformer checkpoints are frozen, so poisoning them is reported as "not applicable".
   Poisoning on text is measured on TF-IDF+LR.
 - Query counting for BPDA charges gradient calls to the undefended base model.
-- **Attack budget error in the stored fast run (fixed in the code; these units are not yet rerun).** Choosing which rows to attack was charged to
-  the attack budget. The scan and constraint studies choose their rows beforehand and are not affected. The three RobustBench models
-  were: Square made about 10 of its 30 planned steps, so their image severity in H1 is too low. H1 stays ACCEPT without those
-  models (1.657 [0.034, 3.254]). If Square were as strong there as white-box PGD, the most it could plausibly reach, H1 would be
-  inconclusive (1.422 [−0.285, 3.122]). Both intervals are before Holm correction. Rerun those units before relying on H1.
+- **Attack budget error in the first fast run (fixed).** Choosing which rows to attack was charged to the attack budget, so Square made
+  about 10 of its 30 planned steps on the three RobustBench models. Those units were rerun on 25 December 2026: attack success at
+  ε = 8/255 rose from 4–10% to 8–12%, and H1 went from 2.563 to 2.458 and stays ACCEPT. The old counting, run on the same computer,
+  reproduced the old results exactly, so the change comes from the fix. The other Square runs lost about 10 of their 100 steps and were not
+  rerun: on seed 0 of the six tabular models and Fashion-MNIST, the lost steps changed nothing at the perturbation size H1 uses. The
+  CIFAR-10 and GTSRB ResNet-18 runs were not checked. Query totals stored for the older units still include the row selection.
+- H1 compares attacks with different budgets: 30 Square steps per image on the RobustBench models, 100 on the others, and up to 500
+  queries per text. White-box PGD breaks far more of the same images (28–100% at 8/255), so H1 is about these black-box budgets only.
 - **Parts of the fast run were redone on 25 December 2026** after bug fixes: the credit-fraud backdoor units (the 5% rate relabels every
   fraud row, so it is now "not applicable" instead of severity 0), the defence search (some stacked defences were silently
   dropped) and self-play (its adaptive attack stopped after one step). They ran on a different computer, where networks train slightly

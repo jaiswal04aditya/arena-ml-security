@@ -418,7 +418,7 @@ cifar10,zoo:rb_sehwag2021_r18,0,atk:fgsm,12.574
 cifar10,zoo:rb_sehwag2021_r18,0,atk:hopskipjump,56.954
 cifar10,zoo:rb_sehwag2021_r18,0,atk:label_flip,0.0
 cifar10,zoo:rb_sehwag2021_r18,0,atk:pgd,22.196
-cifar10,zoo:rb_sehwag2021_r18,0,atk:square,16.203
+cifar10,zoo:rb_sehwag2021_r18,0,atk:square,40.001
 cifar10,zoo:rb_sehwag2021_r18,0,bandit,5828.815
 cifar10,zoo:rb_sehwag2021_r18,0,fidelity,3666.221
 cifar10,zoo:rb_sehwag2021_r18,0,maxbandit,223.674
@@ -430,7 +430,7 @@ cifar10,zoo:rb_standard,0,atk:fgsm,82.619
 cifar10,zoo:rb_standard,0,atk:hopskipjump,320.845
 cifar10,zoo:rb_standard,0,atk:label_flip,0.0
 cifar10,zoo:rb_standard,0,atk:pgd,133.389
-cifar10,zoo:rb_standard,0,atk:square,103.215
+cifar10,zoo:rb_standard,0,atk:square,303.29
 cifar10,zoo:rb_standard,0,bandit,34737.888
 cifar10,zoo:rb_standard,0,fidelity,1714.927
 cifar10,zoo:rb_standard,0,maxbandit,1315.794
@@ -442,7 +442,7 @@ cifar10,zoo:rb_wong2020fast,0,atk:fgsm,12.635
 cifar10,zoo:rb_wong2020fast,0,atk:hopskipjump,55.446
 cifar10,zoo:rb_wong2020fast,0,atk:label_flip,0.0
 cifar10,zoo:rb_wong2020fast,0,atk:pgd,18.564
-cifar10,zoo:rb_wong2020fast,0,atk:square,16.6
+cifar10,zoo:rb_wong2020fast,0,atk:square,40.041
 cifar10,zoo:rb_wong2020fast,0,bandit,5504.567
 cifar10,zoo:rb_wong2020fast,0,fidelity,2901.15
 cifar10,zoo:rb_wong2020fast,0,maxbandit,205.182
