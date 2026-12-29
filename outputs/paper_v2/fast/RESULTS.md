@@ -8,7 +8,7 @@ Decision rule: ACCEPT/REJECT only if the 95% CI excludes the threshold; INSUFFIC
 
 | H | Verdict | Holm-adjusted | Effect | 95% CI | Threshold | p | p (Holm) | Seeds | Statistic |
 |---|---|---|---|---|---|---|---|---|---|
-| H1 | **ACCEPT** | ACCEPT | 2.5634 | [0.9661, 4.0103] | > 0.0 | 0 | 0 | 3 | S_text - max(S_image, S_tabular), black-box evasion at standard budgets; text = TextAttack TextFooler |
+| H1 | **ACCEPT** | ACCEPT | 2.4584 | [0.9252, 3.8409] | > 0.0 | 0 | 0 | 3 | S_text - max(S_image, S_tabular), black-box evasion at standard budgets; text = TextAttack TextFooler |
 | H2 | **INCONCLUSIVE** | INCONCLUSIVE | 0.1222 | [-0.0012, 0.336] | > 0.0 | 0.0315 | 0.252 | 3 | clean-accuracy drop (image) - drop (tabular MLP), paired per sample |
 | H3 | **REJECT** | REJECT | 0.8507 | [0.6621, 0.9213] | < 0.5 | 0.9915 | 1 | 3 | fraction of oblivious-attack benefit retained under BPDA |
 | H4 | **INCONCLUSIVE** | INCONCLUSIVE | 0.1348 | [0.0016, 0.3267] | < 0.2 | 0.204 | 1 | 5 | max(P(AT->backdoor), P(spectral->PGD)); valid only if diagonal controls pass |

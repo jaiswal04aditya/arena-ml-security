@@ -30,7 +30,10 @@ def run_selfplay_arena(
     """
     if defence_schedule is None:
         defence_schedule = ["none", "input_preprocessing", "adversarial_training+randomized_smoothing"]
+        if base_target.metadata.get("frozen"):  # adversarial training would need retraining
+            defence_schedule[2] = "input_preprocessing+randomized_smoothing"
 
+    queries = 100 * AttackBudget.n_samples  # enough for every step; 300 in total cut the adaptive attack short
     round_records: list[dict[str, Any]] = []
     for r_idx in range(1, max(1, rounds) + 1):
         sched_entry = defence_schedule[min(r_idx - 1, len(defence_schedule) - 1)]
@@ -45,7 +48,7 @@ def run_selfplay_arena(
             std_atk = get_attack("fgsm" if cur_target.has_gradients else "square")
             adp_atk = get_attack("bpda_adaptive")
 
-        budget_std = AttackBudget(epsilon=epsilon, max_queries=250, steps=6, seed=seed + r_idx, adaptive=False)
+        budget_std = AttackBudget(epsilon=epsilon, max_queries=queries, steps=6, seed=seed + r_idx, adaptive=False)
         res_std = std_atk.run(cur_target, dataset, budget_std)
         sev_std = compute_severity(res_std)
         round_records.append(
@@ -64,7 +67,7 @@ def run_selfplay_arena(
 
         # Adaptive re-attack (for rounds >= 2 or whenever defence is active)
         if defence_list:
-            budget_adp = AttackBudget(epsilon=epsilon, max_queries=300, steps=8, seed=seed + 100 + r_idx, adaptive=True)
+            budget_adp = AttackBudget(epsilon=epsilon, max_queries=queries, steps=8, seed=seed + 100 + r_idx, adaptive=True)
             res_adp = adp_atk.run(cur_target, dataset, budget_adp)
             sev_adp = compute_severity(res_adp)
             round_records.append(

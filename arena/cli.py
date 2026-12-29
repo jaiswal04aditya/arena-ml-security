@@ -10,12 +10,17 @@ from typing import Optional
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
 from arena import BANNER, DECISIONS, __version__
 from arena.core.config import load_config
 from arena.core.runner import run_train
+
+for _stream in (sys.stdout, sys.stderr):  # a Windows pipe or log file is often cp1252; show "?" instead of crashing
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(errors="replace")
 
 HELP_TEXT = f"""ARENA v{__version__} - Automated Red/Blue Evaluation Arena for ML Models ("pytest for ML security").
 
@@ -43,6 +48,12 @@ console = Console()
 
 def _print_banner() -> None:
     console.print(Panel(BANNER, border_style="cyan", expand=False))
+
+
+def _usage_error(message: str) -> typer.Exit:
+    """Print a one-line error; exit code 2 keeps "bad input" apart from "gate failed" (1)."""
+    console.print(f"[red]Error:[/red] {escape(message)}")
+    return typer.Exit(code=2)
 
 
 @app.command("train")
@@ -138,6 +149,7 @@ def cmd_defend(
     from arena.data import load_dataset
     from arena.models import train_model
     from arena.report.plots import plot_pareto_front
+    from arena.scanner import search_epsilon
     from arena.search import FAST_SQUARE_QUERIES, EvolutionaryDefenceSearch
 
     _print_banner()
@@ -152,6 +164,7 @@ def cmd_defend(
         population_size=cfg.search.evo_population,
         generations=cfg.search.evo_generations,
         seed=s,
+        epsilon=search_epsilon(cfg),
         square_queries=FAST_SQUARE_QUERIES if cfg.mode == "fast" else 10**6,
     ).run(target, ds, device=device)
 
@@ -224,20 +237,32 @@ def cmd_scan(
     fail_on: str = typer.Option("high", "--fail-on", help="Threshold band: none | low | medium | high | critical."),
     out: Path = typer.Option(Path("outputs/scan"), "--out", "-o", help="Output report directory."),
     target_col: Optional[str] = typer.Option(None, "--target-col", help="Target label column in CSV."),
+    immutable: list[str] = typer.Option([], "--immutable", help="Column attacks must not change, e.g. age (repeatable)."),
+    rows: int = typer.Option(60, "--rows", min=1, help="Correctly classified rows to attack; raise it for rare classes."),
     seed: int = typer.Option(42, "--seed", help="Random seed."),
 ) -> None:
     """CI-ready ML security scan returning non-zero exit code if findings meet --fail-on."""
-    from arena.scanner import run_ci_scan
+    from arena.scanner import ScanInputError, run_ci_scan
+    from arena.scoring import normalize_threshold
 
     _print_banner()
-    res = run_ci_scan(
-        model_path=model,
-        data_path=data,
-        fail_on=fail_on,
-        out_dir=out,
-        target_col=target_col,
-        seed=seed,
-    )
+    try:
+        fail_on = normalize_threshold(fail_on)
+    except ValueError as exc:
+        raise _usage_error(str(exc)) from exc
+    try:
+        res = run_ci_scan(
+            model_path=model,
+            data_path=data,
+            fail_on=fail_on,
+            out_dir=out,
+            target_col=target_col,
+            immutable=immutable,
+            seed=seed,
+            n_rows=rows,
+        )
+    except ScanInputError as exc:
+        raise _usage_error(str(exc)) from exc
     status_color = "green" if res["passed"] else "red"
     status_text = "PASS" if res["passed"] else "FAIL"
     console.print(
@@ -249,9 +274,91 @@ def cmd_scan(
         f"Reports: JSON={res['report']['json']} | SARIF={res['report']['sarif']} | "
         f"HTML={res['report']['html']} | PDF={res['report']['pdf']} ({res['report']['pdf_engine']})"
     )
+    console.print(f"Badge and summary for GitHub: {out / 'badge.svg'} | {out / 'summary.md'}")
+    _print_warnings(res["warnings"])
     if not res["passed"]:
         if not res["n_attacks_run"]:
             console.print("[red]No attack ran on this model, so the scan has no result. The gate fails closed.[/red]")
+        raise typer.Exit(code=1)
+
+
+def _print_warnings(warnings: list[str]) -> None:
+    for w in warnings:
+        console.print(f"[yellow]Note:[/yellow] {escape(w)}")
+
+
+@app.command("explain")
+def cmd_explain(
+    model: Path = typer.Option(..., "--model", "-m", help="Path to pickled/joblib model file."),
+    data: Path = typer.Option(..., "--data", "-d", help="Path to CSV evaluation dataset."),
+    epsilon: float = typer.Option(0.35, "--epsilon", "-e", min=0.001, help="Largest change per feature, in standard deviations."),
+    examples: int = typer.Option(5, "--examples", min=1, help="How many fooled rows to show."),
+    out: Path = typer.Option(Path("outputs/explain"), "--out", "-o", help="Output directory."),
+    target_col: Optional[str] = typer.Option(None, "--target-col", help="Target label column in CSV."),
+    immutable: list[str] = typer.Option([], "--immutable", help="Column attacks must not change, e.g. age (repeatable)."),
+    rows: int = typer.Option(60, "--rows", min=1, help="Correctly classified rows to attack; raise it for rare classes."),
+    seed: int = typer.Option(42, "--seed", help="Random seed."),
+) -> None:
+    """Show the smallest changes found that fool a model. The output contains rows from your CSV."""
+    from arena.insight import explain_text, run_explain
+    from arena.scanner import ScanInputError
+
+    _print_banner()
+    try:
+        res = run_explain(model, data, out, target_col=target_col, immutable=immutable, epsilon=epsilon, n_examples=examples, n_rows=rows,
+                          seed=seed)
+    except ScanInputError as exc:
+        raise _usage_error(str(exc)) from exc
+    console.print(f"[bold]{res['rows_fooled']} of {res['rows_attacked']}[/bold] correctly classified rows were fooled "
+                  f"(at most {epsilon:g} SD per feature)")
+    for ex in res["examples"]:
+        console.print(f"  row {ex['test_row']}: {escape(explain_text(ex))}")
+    if res["weak_features"]:
+        console.print("Relied on most: " + ", ".join(f"{escape(f['feature'])} ({f['fooled_rows_using_it']:.0%})" for f in res["weak_features"][:5]))
+    console.print("Still correct by strength: " + ", ".join(f"{p['epsilon']:g} SD {p['still_correct']:.0%}" for p in res["robustness_curve"]))
+    _print_warnings(res["warnings"])
+    console.print(f"Report: {res['html']}")
+
+
+@app.command("compare")
+def cmd_compare(
+    model: list[Path] = typer.Option(..., "--model", "-m", help="Model file to compare (repeat the flag)."),
+    data: Path = typer.Option(..., "--data", "-d", help="Path to CSV evaluation dataset."),
+    baseline: Optional[Path] = typer.Option(None, "--baseline", "-b", help="Current model; fail if another is clearly weaker."),
+    max_increase: float = typer.Option(0.5, "--max-increase", min=0.0, help="Severity a model may gain over the baseline."),
+    fail_on: str = typer.Option("high", "--fail-on", help="Band that fails a model when no baseline is given."),
+    out: Path = typer.Option(Path("outputs/compare"), "--out", "-o", help="Output directory."),
+    target_col: Optional[str] = typer.Option(None, "--target-col", help="Target label column in CSV."),
+    immutable: list[str] = typer.Option([], "--immutable", help="Column attacks must not change, e.g. age (repeatable)."),
+    seed: int = typer.Option(42, "--seed", help="Random seed."),
+) -> None:
+    """Rank models by severity on the same data; exit 1 if one fails the gate or regresses from --baseline."""
+    from arena.insight import compare_models
+    from arena.scanner import ScanInputError
+    from arena.scoring import normalize_threshold
+
+    _print_banner()
+    try:
+        fail_on = normalize_threshold(fail_on)
+    except ValueError as exc:
+        raise _usage_error(str(exc)) from exc
+    try:
+        res = compare_models(list(model), data, out, baseline=baseline, max_increase=max_increase, fail_on=fail_on,
+                             target_col=target_col, immutable=immutable, seed=seed)
+    except ScanInputError as exc:
+        raise _usage_error(str(exc)) from exc
+    table = Table(title=f"Least severe first (rule: {res['rule']})")
+    for col in ("Model", "Clean", "Max severity", "Band", "Worst attack", *(["vs baseline"] if baseline else []), "Result"):
+        table.add_column(col)
+    for r in res["models"]:
+        table.add_row(escape(r["model"]) + (" (baseline)" if r["is_baseline"] else ""), f"{r['clean']:.4f}", f"{r['max_severity']:.2f}",
+                      r["band"], r["worst_attack"] or "-", *([f"{r['change']:+.2f}"] if baseline else []),
+                      "[green]PASS[/green]" if r["passed"] else "[red]FAIL[/red]")
+    console.print(table)
+    for r in res["models"]:
+        _print_warnings([f"{r['model']}: {w}" for w in r["warnings"]])
+    console.print(f"Summary: {out / 'compare.md'} | {out / 'compare.json'}")
+    if not res["passed"]:
         raise typer.Exit(code=1)
 
 
@@ -274,6 +381,8 @@ def cmd_report(
     out: Optional[Path] = typer.Option(None, "--out", "-o", help="Report output directory."),
 ) -> None:
     """Generate JSON, SARIF, HTML, and PDF report from stored results or a fresh fast run."""
+    import pandas as pd
+
     from arena.core.config import collect_library_versions
     from arena.core.results_store import ResultsStore
     from arena.report import generate_full_report
@@ -284,22 +393,35 @@ def cmd_report(
     store = ResultsStore(cfg.output.db_path, cfg.output.parquet_dir)
     df = store.read_table("attack_results", config_hash=cfg.config_hash())
     if df.empty:
-        out_res = run_attack_pipeline(cfg)
+        out_res = run_attack_pipeline(cfg, out_dir=out)
         console.print(f"[green]Generated fresh report:[/green] {out_res['report']['html']} | {out_res['report']['pdf']}")
         return
-    findings = df.to_dict(orient="records")
-    clean_m = float(df["clean_metric"].dropna().max()) if df["clean_metric"].notna().any() else 0.0
+    # One report describes one run: rows of older runs or other seeds would appear as duplicates.
+    df = df[df["run_id"] == df["run_id"].iloc[-1]]
+    findings = [{k: None if pd.isna(v) else v for k, v in row.items()} for row in df.to_dict(orient="records")]
+    details = [json.loads(f.pop("details_json") or "{}") for f in findings]
+    for f, d in zip(findings, details):
+        f["details"] = d
+    metric = details[0].get("report_metric") or ("macro_f1" if cfg.data.imbalanced else "accuracy")
+    clean_m = details[0].get("report_clean")
+    if clean_m is None:
+        # Rows stored by older versions: evasion attacks only see initially-correct samples (clean = 1.0),
+        # so take the clean score from the families measured on the whole test set.
+        whole = df.loc[df["family"] != "evasion", "clean_metric"].dropna()
+        clean_m = float(whole.iloc[0]) if len(whole) else 0.0
     rep_dir = out or (Path(cfg.output.reports_dir) / f"{cfg.data.name}_{cfg.model.name}")
     rep = generate_full_report(
         out_dir=rep_dir,
         model_name=cfg.model.name,
         dataset_name=cfg.data.name,
         modality=cfg.data.modality,
-        primary_metric="macro_f1" if cfg.data.imbalanced else "accuracy",
+        primary_metric=metric,
         clean_metric=clean_m,
         config_hash=cfg.config_hash(),
         findings=findings,
         library_versions=collect_library_versions(),
+        impact_weight=cfg.scoring.impact_weight,
+        sensitivity_delta=cfg.scoring.sensitivity_delta,
     )
     console.print(f"[green]Report exported:[/green] {rep['html']} | {rep['pdf']} | {rep['sarif']} | {rep['json']}")
 
@@ -308,7 +430,7 @@ def cmd_report(
 def cmd_benchmark_bandit(
     config: Path = typer.Option(Path("configs/tabular_adult.yaml"), "--config", "-c", help="Experiment YAML config."),
     seed: int = typer.Option(42, "--seed", help="Random seed."),
-    budget: int = typer.Option(900, "--budget", help="Query budget per method."),
+    budget: int = typer.Option(20000, "--budget", help="Query budget per method (one pull costs up to about 3,200 queries)."),
     out: Path = typer.Option(Path("outputs/bandit_benchmark.json"), "--out", help="JSON path to save benchmark."),
 ) -> None:
     """Compare UCB1 bandit vs fixed round-robin suite (queries to 95% of worst severity)."""
@@ -441,7 +563,12 @@ def cmd_show_results(
     """Inspect stored ARENA results."""
     from arena.core.results_store import ResultsStore
 
-    store = ResultsStore(db)
+    tables = ("runs", "attack_results", "defence_results", "selfplay_rounds")
+    if table not in tables:
+        raise _usage_error(f"Unknown table '{table}'. Use one of: {', '.join(tables)}.")
+    if not db.is_file():
+        raise _usage_error(f"No results database at {db}. Run `arena train` or `arena attack` first.")
+    store = ResultsStore(db, db.parent / "parquet")
     df = store.read_table(table)
     if df.empty:
         console.print(f"[yellow]No rows in table '{table}'.[/yellow]")

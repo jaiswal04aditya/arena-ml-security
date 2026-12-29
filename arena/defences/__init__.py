@@ -232,6 +232,7 @@ class AugmentationDefence(Defence):
 
         cfg = _infer_cfg(target)
         new_t = train_model(dataset, cfg, seed=seed, device=device, X_override=X_comb, y_override=y_comb)
+        new_t.train_data = (X_comb, y_comb)
         new_t.metadata["defence"] = self.name
         return new_t
 
@@ -292,6 +293,7 @@ class AdversarialTrainingDefence(Defence):
             cfg = _infer_cfg(target, params={"adv_eps": self.epsilon, "adv_method": self.method})
             new_t = train_model(dataset, cfg, seed=seed, device=device, X_override=X_train_override,
                                 y_override=y_train_override)
+            new_t.train_data = (X_tr, y_tr)  # the in-loop attack itself is kept in model_config
             new_t.metadata["defence"] = self.name
             new_t.metadata["adv_training"] = f"{self.method}_in_loop"
             return new_t
@@ -299,6 +301,7 @@ class AdversarialTrainingDefence(Defence):
         # examples crafted against the baseline (weaker; recorded in metadata).
         cfg = _infer_cfg(target)
         new_t = train_model(dataset, cfg, seed=seed, device=device, X_override=X_comb, y_override=y_comb)
+        new_t.train_data = (X_comb, y_comb)
         new_t.metadata["defence"] = self.name
         new_t.metadata["adv_training"] = "static_augmentation"
         return new_t
@@ -320,6 +323,7 @@ class RobustTreesDefence(Defence):
         y_tr = dataset.y_train if y_train_override is None else y_train_override
         cfg = ModelConfig(name="rf", n_estimators=80, max_depth=4)
         new_t = train_model(dataset, cfg, seed=seed, device=device, X_override=X_tr, y_override=y_tr)
+        new_t.train_data = (X_tr, y_tr)
         new_t.metadata["defence"] = self.name
         return new_t
 
@@ -352,6 +356,7 @@ class LossPoisonFilterDefence(Defence):
 
         cfg = _infer_cfg(target)
         new_t = train_model(dataset, cfg, seed=seed, device=device, X_override=X_keep, y_override=y_keep)
+        new_t.train_data = (X_keep, y_keep)
         new_t.metadata["defence"] = self.name
         new_t.metadata["filtered_count"] = int(len(y_tr) - len(y_keep))
         return new_t
@@ -405,6 +410,7 @@ class SpectralSignatureDefence(Defence):
 
         cfg = _infer_cfg(target)
         new_t = train_model(dataset, cfg, seed=seed, device=device, X_override=X_keep, y_override=y_keep)
+        new_t.train_data = (X_keep, y_keep)
         new_t.metadata["defence"] = self.name
         new_t.metadata["filtered_count"] = int(len(y_tr) - len(y_keep))
         return new_t
@@ -420,6 +426,15 @@ DEFENCE_REGISTRY: dict[str, type[Defence]] = {
     "loss_poison_filter": LossPoisonFilterDefence,
     "spectral_signatures": SpectralSignatureDefence,
 }
+
+
+# Stacking order. Retraining returns a new model, so it must happen before a wrapper is put around it;
+# among retraining defences the data is cleaned first and hardened last.
+_STAGE = {"loss_poison_filter": 0, "spectral_signatures": 0, "robust_trees": 1, "augmentation": 2,
+          "adversarial_training": 3, "input_preprocessing": 4, "randomized_smoothing": 4}
+
+
+WRAPPER_DEFENCES = ("input_preprocessing", "randomized_smoothing")  # need no retraining
 
 
 def get_defence(name: str) -> Defence:
@@ -439,9 +454,13 @@ def compose_defences(
     X_train_override: Any | None = None,
     y_train_override: np.ndarray | None = None,
 ) -> Target:
-    """Apply a sequence of defences cleanly to build a stacked defended target."""
+    """Apply a set of defences to build a stacked defended target.
+
+    Defences run in `_STAGE` order (same-stage ones in the given order), and each retraining defence
+    starts from the training set its predecessor produced, so no member of the stack is dropped.
+    """
     cur = base_target
-    active_names = [n for n in names if n and n != "none"]
+    active_names = sorted((n for n in names if n and n != "none"), key=lambda n: _STAGE.get(n.lower(), 0))
     if not active_names:
         return base_target
     for name in active_names:
@@ -454,6 +473,7 @@ def compose_defences(
             X_train_override=X_train_override,
             y_train_override=y_train_override,
         )
+        X_train_override, y_train_override = getattr(cur, "train_data", (X_train_override, y_train_override))
     cur.metadata["defence_stack"] = active_names
     return cur
 
@@ -469,6 +489,7 @@ __all__ = [
     "RandomizedSmoothingDefence",
     "RobustTreesDefence",
     "SpectralSignatureDefence",
+    "WRAPPER_DEFENCES",
     "compose_defences",
     "get_defence",
 ]

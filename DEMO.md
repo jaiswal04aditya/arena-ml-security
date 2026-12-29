@@ -39,13 +39,22 @@ All datasets are cached in `data_cache/`, so the demo needs **no internet**.
 ### 2. CI gate: weak model fails, hardened model passes (1 min, live)
 ```powershell
 .venv\Scripts\arena scan --model outputs/ci_demo/weak_model.pkl --data outputs/ci_demo/demo_data.csv --fail-on high --out outputs/scan_weak
-echo $LASTEXITCODE          # 1  -> build blocked (max severity 7.00, HIGH)
+echo $LASTEXITCODE          # 1  -> build blocked (max severity 7.25, HIGH)
 .venv\Scripts\arena scan --model outputs/ci_demo/hardened_model.pkl --data outputs/ci_demo/demo_data.csv --fail-on high --out outputs/scan_hard
-echo $LASTEXITCODE          # 0  -> build passes (max severity 2.92, LOW)
+echo $LASTEXITCODE          # 0  -> build passes (max severity 5.01, MEDIUM)
 start outputs\scan_weak\report.html
 ```
 Point out the severity components (I, K, C, V) next to each score, the OWASP tag (ML01 for
 evasion; noise tests are tagged non-adversarial), and that a SARIF file is produced for GitHub code scanning.
+
+### 2b. Show exactly what fools it (30 s, live)
+```powershell
+.venv\Scripts\arena explain --model outputs/ci_demo/weak_model.pkl --data outputs/ci_demo/demo_data.csv
+start outputs\explain\explain.html
+```
+> "This is not just a score. Here is a row the model gets right, and the small change that makes it wrong."
+
+The dashboard tab **Explain & Compare** shows the same for the weak and the hardened model side by side.
 
 ### 3. "Break this model live" dashboard (3 min, live)
 ```powershell
@@ -67,13 +76,14 @@ saved report shows these rounds (a new run can differ, so read the numbers from 
 
 | Round | Defence | Attacker | Robust accuracy | Severity |
 |---|---|---|---|---|
-| 1 | none | naive | 0.49 | 5.7 (medium) |
-| 2 | input preprocessing | naive | 1.00 | 0.0 ← "looks perfectly safe" |
-| 2 | input preprocessing | **adaptive (BPDA)** | 0.98 | 2.0 ← the adaptive attacker finds a small way through |
-| 3 | adversarial training + smoothing | adaptive | 0.95 | 1.9 |
+| 1 | none | naive | 0.55 | 5.3 (medium) |
+| 2 | input preprocessing | naive | 0.95 | 2.7 ← "looks safe" |
+| 2 | input preprocessing | **adaptive (BPDA)** | 0.88 | 2.6 ← the adaptive attacker breaks more than twice as many images |
+| 3 | adversarial training + smoothing | adaptive | 0.97 | 2.0 |
 
-> "Against a naive attacker this defence looks perfect. The adaptive attacker shows it is not, so ARENA re-attacks a
-> defence before trusting it. Here the drop is small, and our H3 result agrees: preprocessing kept most of its benefit
+> "A naive attacker breaks 5% of the images behind this defence. An attacker who knows about it breaks 12%, so ARENA re-attacks
+> a defence before trusting it. The severity stays about the same because the adaptive attack needs inside knowledge of the
+> model, which lowers its score. The drop is modest, and our H3 result agrees: preprocessing kept most of its benefit
 > under our adaptive attack, which uses few steps. A stronger attack could change that."
 
 ### 5. Research results (2 min, pre-computed)

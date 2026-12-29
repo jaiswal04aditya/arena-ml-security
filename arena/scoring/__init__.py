@@ -6,6 +6,7 @@ from arena.scoring.severity import (
     SeverityScore,
     compute_severity,
     meets_threshold,
+    normalize_threshold,
     score_to_band,
 )
 from arena.scoring.tradeoff import TradeoffResult, compute_tradeoff_index
@@ -18,6 +19,7 @@ __all__ = [
     "compute_severity",
     "compute_tradeoff_index",
     "meets_threshold",
+    "normalize_threshold",
     "score_to_band",
     "severity_sensitivity_analysis",
 ]

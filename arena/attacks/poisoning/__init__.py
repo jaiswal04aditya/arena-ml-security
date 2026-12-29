@@ -226,6 +226,12 @@ class BackdoorPoisonAttack(Attack):
             seed=budget.seed,
             constraints=dataset.constraints,
         )
+        if len(np.unique(y_p)) < 2:
+            # Rare-class data: a model trained on one class says nothing about backdoors, and its
+            # result would read as "severity 0".
+            return self.not_applicable(
+                target, budget, f"Poisoning {rate:.1%} of the rows relabels every row outside class "
+                                f"{target_class} ({len(poison_idx)}); use a lower rate or more training data.")
         clean_preds = target.predict(dataset.X_test)
         clean_m = compute_metrics(dataset.y_test, clean_preds, dataset.primary_metric)["primary"]
 

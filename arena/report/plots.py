@@ -51,6 +51,23 @@ def plot_severity_bars(findings: list[dict[str, Any]], out_path: str | Path) -> 
     return path
 
 
+def plot_robustness_curves(curves: dict[str, list[dict[str, float]]], out_path: str | Path) -> Path:
+    """Share of initially correct rows still correct at each attack strength, one line per model."""
+    fig, ax = plt.subplots(figsize=(6.4, 3.6))
+    for name, pts in curves.items():
+        ax.plot([p["epsilon"] for p in pts], [p["still_correct"] for p in pts], marker="o", linewidth=2, label=name)
+    ax.set_ylim(0, 1.03)
+    ax.set_xlabel("Attack strength (standard deviations per feature)")
+    ax.set_ylabel("Rows still correct")
+    ax.grid(alpha=0.25)
+    if len(curves) > 1:
+        ax.legend(frameon=False)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=140)
+    plt.close(fig)
+    return Path(out_path)
+
+
 def plot_pareto_front(defence_rows: list[dict[str, Any]], out_path: str | Path) -> Path:
     """Scatter plot of Clean Accuracy vs Robust Accuracy highlighting Pareto front."""
     path = Path(out_path)

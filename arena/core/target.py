@@ -219,14 +219,23 @@ class QueryCounter:
             }
 
 
+def _sigmoid(z: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(np.asarray(z, dtype=np.float64), -500.0, 500.0)))
+
+
 def _ensure_proba(probs: np.ndarray, num_classes: int | None = None) -> np.ndarray:
     """Normalize arbitrary probability/logit outputs to valid 2D probabilities."""
     arr = np.asarray(probs, dtype=np.float64)
     if arr.ndim == 1:
+        if np.any(arr < -1e-6) or np.any(arr > 1.0 + 1e-6):  # raw binary scores: the boundary is 0
+            arr = _sigmoid(arr)
         arr = np.stack([1.0 - arr, arr], axis=1)
-    arr = np.clip(arr, 1e-12, None)
-    if np.any(arr > 1.0) or not np.allclose(arr.sum(axis=1), 1.0, atol=1e-2):
-        # Apply numerically stable softmax if raw scores/logits are passed
+    is_proba = np.all(arr >= -1e-6) and np.all(arr <= 1.0 + 1e-6) and np.allclose(arr.sum(axis=1), 1.0, atol=1e-2)
+    if is_proba:
+        arr = np.clip(arr, 1e-12, None)
+    if not is_proba:
+        # Numerically stable softmax on the raw scores/logits. Clipping them first would erase every
+        # negative score and so change the predicted class.
         shifted = arr - np.max(arr, axis=1, keepdims=True)
         exps = np.exp(shifted)
         arr = exps / np.sum(exps, axis=1, keepdims=True)
@@ -330,15 +339,53 @@ class SklearnTarget(Target):
                 return True
         return False
 
+    def _class_columns(self, classes: Any, n_cols: int) -> np.ndarray:
+        """Output column of each model class. A model that saw fewer classes than `num_classes` keeps
+        its integer labels as columns (classes 0 and 2 of 3); otherwise columns follow `classes_`."""
+        if classes is not None and len(classes) == n_cols < self.num_classes:
+            arr = np.asarray(classes)
+            if arr.dtype.kind in "iub" and arr.min() >= 0 and arr.max() < self.num_classes:
+                return arr.astype(int)
+        return np.arange(n_cols)
+
+    def _align(self, probs: np.ndarray, classes: Any) -> np.ndarray:
+        cols = self._class_columns(classes, probs.shape[1])
+        if probs.shape[1] >= self.num_classes:
+            return probs
+        out = np.zeros((len(probs), self.num_classes), dtype=np.float64)
+        out[:, cols] = probs
+        return out
+
+    def _named(self, X: Any) -> Any:
+        """Give a model trained on a DataFrame its column names back; some pipelines select columns by name.
+
+        `metadata["categories"]` maps text columns, held as codes in X, to their values.
+        """
+        names = getattr(self.raw_model, "feature_names_in_", None)
+        if names is None or not isinstance(X, np.ndarray) or X.ndim != 2 or X.shape[1] != len(names):
+            return X
+        import pandas as pd
+
+        df = pd.DataFrame(X, columns=names)
+        for col, values in self.metadata.get("categories", {}).items():
+            df[col] = np.asarray(values, dtype=object)[df[col].to_numpy().round().astype(int)]
+        return df
+
     def _predict_proba_impl(self, X: Any) -> np.ndarray:
+        X = self._named(X)
+        classes = getattr(self.raw_model, "classes_", None)
         if hasattr(self.raw_model, "predict_proba"):
-            return self.raw_model.predict_proba(X)
+            return self._align(np.asarray(self.raw_model.predict_proba(X)), classes)
         if hasattr(self.raw_model, "decision_function"):
-            scores = self.raw_model.decision_function(X)
-            return _ensure_proba(scores, self.num_classes)
-        preds = np.asarray(self.raw_model.predict(X), dtype=int)
+            scores = np.asarray(self.raw_model.decision_function(X), dtype=np.float64)
+            # A binary decision function is one signed score per row with its boundary at 0.
+            return self._align(_ensure_proba(_sigmoid(scores) if scores.ndim == 1 else scores), classes)
+        preds = np.asarray(self.raw_model.predict(X))
+        if classes is not None:
+            preds = np.searchsorted(classes, preds)
+            preds = self._class_columns(classes, len(classes))[preds]
         onehot = np.zeros((len(preds), self.num_classes), dtype=np.float64)
-        onehot[np.arange(len(preds)), preds] = 1.0
+        onehot[np.arange(len(preds)), preds.astype(int)] = 1.0
         return onehot
 
     @property
@@ -361,15 +408,17 @@ class SklearnTarget(Target):
             scaler = None
             clf = self.raw_model
 
-        X_scaled = scaler.transform(X_arr) if scaler is not None else X_arr
-        probs = _ensure_proba(clf.predict_proba(X_scaled), self.num_classes)
+        X_scaled = np.asarray(scaler.transform(self._named(X_arr))) if scaler is not None else self._named(X_arr)
+        classes = getattr(clf, "classes_", None)
+        raw = np.asarray(clf.predict_proba(X_scaled))
+        probs = _ensure_proba(self._align(raw, classes), self.num_classes)
         onehot = np.zeros_like(probs)
         onehot[np.arange(len(y_arr)), y_arr] = 1.0
         diff = probs - onehot  # dL/dz
 
         coef = np.asarray(clf.coef_, dtype=np.float64)
         # coef rows follow clf.classes_, which can miss classes absent from a tiny training set.
-        cls = np.asarray(getattr(clf, "classes_", np.arange(coef.shape[0])), dtype=int)
+        cls = self._class_columns(classes, raw.shape[1])
         if coef.shape[0] == 1:
             # Binary logistic: z = w.x + b, dL/dx = (p_pos - y_pos) * w
             grad_scaled = diff[:, cls[-1:]] * coef

@@ -26,7 +26,7 @@ st.set_page_config(page_title="ARENA - ML Security Dashboard", layout="wide")
 st.title("ARENA — Automated Red/Blue Evaluation Arena")
 st.caption(BANNER)
 
-tab_live, tab_results = st.tabs(["Break This Model Live", "Stored Results & Heatmaps"])
+tab_live, tab_explain, tab_results = st.tabs(["Break This Model Live", "Explain & Compare", "Stored Results & Heatmaps"])
 
 with tab_live:
     col1, col2, col3 = st.columns(3)
@@ -67,15 +67,20 @@ with tab_live:
             if uploaded_model is not None and uploaded_csv is not None:
                 import tempfile
 
-                from arena.scanner import load_model_and_csv
+                from arena.scanner import ScanInputError, load_model_and_csv
 
-                with tempfile.NamedTemporaryFile(suffix=".pkl", delete=False) as mf:
-                    mf.write(uploaded_model.getvalue())
-                    mpath = mf.name
-                with tempfile.NamedTemporaryFile(suffix=".csv", delete=False) as df_f:
-                    df_f.write(uploaded_csv.getvalue())
-                    dpath = df_f.name
-                target, dataset = load_model_and_csv(mpath, dpath)
+                with tempfile.TemporaryDirectory() as tmp:  # removed again once both files are loaded
+                    mpath, dpath = Path(tmp) / "uploaded_model.pkl", Path(tmp) / "uploaded_data.csv"
+                    mpath.write_bytes(uploaded_model.getvalue())
+                    dpath.write_bytes(uploaded_csv.getvalue())
+                    try:
+                        target, dataset = load_model_and_csv(mpath, dpath)
+                    except ScanInputError as exc:
+                        st.error(str(exc))
+                        st.stop()
+            elif uploaded_model is not None or uploaded_csv is not None:
+                st.error("Upload both a model and a CSV file, or neither.")
+                st.stop()
             else:
                 # Small CPU-friendly subsets so the live run finishes in a few minutes.
                 n_tr = {"tabular": 3000, "image": 3000, "text": 3000}[modality]
@@ -146,6 +151,70 @@ with tab_live:
             st.dataframe(df_sp[["round_num", "defence_name", "attack_name", "attacker", "robust_metric",
                                 "severity_score", "severity_band"]], use_container_width=True)
             status.update(label="ARENA live run complete", state="complete")
+
+with tab_explain:
+    st.write("See the exact change that fools a model, and rank models on the same data.")
+    origin = st.radio("Models", ["Built-in demo (weak vs hardened)", "Upload my own"], horizontal=True)
+    up_models, up_csv = [], None
+    if origin == "Upload my own":
+        up_models = st.file_uploader("Classifiers (.pkl/.joblib), one or more", type=["pkl", "joblib"], accept_multiple_files=True,
+                                     help="Loading a pickle runs code inside it. Only use files you trust.")
+        up_csv = st.file_uploader("CSV with numeric features and a label column", type=["csv"], key="explain_csv")
+    e1, e2 = st.columns(2)
+    strength = e1.slider("Largest change per feature (standard deviations)", 0.05, 1.0, 0.35, 0.05)
+    locked = e2.text_input("Columns that must not change (comma separated)", help="For example age, sex")
+
+    if st.button("Explain and compare", type="primary"):
+        import tempfile
+
+        from arena.insight import compare_models, explain_model, explain_text
+        from arena.scanner import ScanInputError, load_model_and_csv, make_ci_demo_artifacts
+
+        if origin == "Upload my own" and not (up_models and up_csv):
+            st.error("Upload at least one model and a CSV file.")
+            st.stop()
+        immutable = [c.strip() for c in locked.split(",") if c.strip()]
+        with tempfile.TemporaryDirectory() as tmp, st.spinner("Attacking..."):
+            root = Path(tmp)
+            if up_models:
+                csv_path = root / "data.csv"
+                csv_path.write_bytes(up_csv.getvalue())
+                paths = []
+                for i, f in enumerate(up_models):
+                    (root / str(i)).mkdir()
+                    paths.append(root / str(i) / Path(f.name).name)
+                    paths[-1].write_bytes(f.getvalue())
+            else:
+                demo = make_ci_demo_artifacts(root)
+                csv_path, paths = Path(demo["data"]), [Path(demo["weak_model"]), Path(demo["hardened_model"])]
+            try:
+                found = []
+                for p in paths:
+                    t, d = load_model_and_csv(p, csv_path, immutable=immutable)
+                    found.append(explain_model(t, d, epsilon=strength))
+                ranking = compare_models(paths, csv_path, root / "cmp", immutable=immutable) if len(paths) > 1 else None
+            except ScanInputError as exc:
+                st.error(str(exc))
+                st.stop()
+
+        if ranking:
+            st.subheader("Ranking, least severe first")
+            st.dataframe(pd.DataFrame(ranking["models"])[["model", "clean", "max_severity", "band", "worst_attack", "passed"]],
+                         use_container_width=True, hide_index=True)
+        curve = pd.DataFrame([{**pt, "model": r["model"]} for r in found for pt in r["robustness_curve"]])
+        fig_c = px.line(curve, x="epsilon", y="still_correct", color="model", markers=True, title="Rows still correct at each attack strength",
+                        labels={"epsilon": "Attack strength (SD per feature)", "still_correct": "Rows still correct"})
+        fig_c.update_yaxes(range=[0, 1.03], tickformat=".0%")
+        st.plotly_chart(fig_c, use_container_width=True)
+        for r in found:
+            st.subheader(f"{r['model']}: {r['rows_fooled']} of {r['rows_attacked']} rows fooled")
+            for w in r["warnings"]:
+                st.warning(w)
+            for ex in r["examples"]:
+                st.markdown(f"- Row {ex['test_row']}: `{explain_text(ex)}`")
+            if r["weak_features"]:
+                st.caption("Relied on most: " + ", ".join(f"{f['feature']} ({f['fooled_rows_using_it']:.0%})" for f in r["weak_features"][:5]))
+        st.caption("Rows that were not fooled are not proven safe: a stronger attack may still succeed.")
 
 with tab_results:
     db_path = st.text_input("Results SQLite DB path", value="outputs/arena_results.db")

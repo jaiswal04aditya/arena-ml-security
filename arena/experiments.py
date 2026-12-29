@@ -673,9 +673,11 @@ def export_only(out_dir: str | Path, mode: str = "fast") -> dict[str, Any]:
     out = Path(out_dir)
     units = [u for u in load_units(out) if u["mode"] == mode]
     prev = out / "hypotheses.json"
-    ext = json.loads(prev.read_text(encoding="utf-8")).get("seed_extensions", []) if prev.exists() else []
+    old = json.loads(prev.read_text(encoding="utf-8")) if prev.exists() else {}
     seeds = sorted({u["seed"] for u in units})
-    return export(out, mode, seeds, units, [], extensions=ext)
+    # Nothing is computed here, so the versions that produced the units stay on record, not this machine's.
+    return export(out, mode, seeds, units, [], extensions=old.get("seed_extensions", []),
+                  libs=old.get("library_versions"))
 
 
 def _rebuild_store(out: Path, units: list[dict[str, Any]], libs: dict[str, str]) -> None:
@@ -750,6 +752,14 @@ def defence_sanity(col: _Collector) -> list[dict[str, Any]]:
     return rows
 
 
+def _h1_text_source(units: list[dict[str, Any]]) -> str:
+    """Which text attack H1's stored data came from. The machine that rebuilds the tables may lack TextAttack."""
+    blocks = {u["block"] for u in units if any(c["key"] == "h1|text" for c in u.get("collect", []))}
+    names = [label for block, label in (("atk:ta_textfooler", "TextAttack TextFooler"),
+                                        ("atk:textfooler", "lexicon TextFooler (lower bound)")) if block in blocks]
+    return " and ".join(names) or "TextFooler"
+
+
 def _hypotheses(col: _Collector, sanity: list[dict[str, Any]], units: list[dict[str, Any]] | None = None,
                 fidelity: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     from arena.scoring.sensitivity import bootstrap_p, h6_secondary, holm, wilcoxon_less
@@ -775,7 +785,7 @@ def _hypotheses(col: _Collector, sanity: list[dict[str, Any]], units: list[dict[
     add("H1", "Text models have the highest evasion severity at equal visibility.",
         ["h1|text", "h1|image", "h1|tabular"], lambda m: m["h1|text"] - max(m["h1|image"], m["h1|tabular"]), 0.0, ">",
         "S_text - max(S_image, S_tabular), black-box evasion at standard budgets; text = "
-        + ("TextAttack TextFooler" if textattack_available() else "lexicon TextFooler (lower bound)"))
+        + _h1_text_source(units))
     add("H2", "Adversarial training costs more clean accuracy on images than on tabular MLPs.",
         ["h2|image", "h2|tabular"], lambda m: m["h2|image"] - m["h2|tabular"], 0.0, ">",
         "clean-accuracy drop (image) - drop (tabular MLP), paired per sample")
@@ -883,9 +893,10 @@ def _h8(fid: dict[str, Any]) -> dict[str, Any]:
 
 
 def export(out: Path, mode: str, seeds: list[int], units: list[dict[str, Any]],
-           skipped: list[dict[str, str]], extensions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+           skipped: list[dict[str, str]], extensions: list[dict[str, Any]] | None = None,
+           libs: dict[str, str] | None = None) -> dict[str, Any]:
     """Write every table from the unit files (deterministic tables carry no wall-clock times)."""
-    libs = collect_library_versions()
+    libs = libs or collect_library_versions()
     _rebuild_store(out, units, libs)
     rows = [u["row"] for u in units if u["block"] == "train"]
     findings = [f for u in units for f in u.get("findings", [])]

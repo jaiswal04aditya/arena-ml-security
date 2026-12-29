@@ -64,9 +64,15 @@ def select_attack_subset(
 ) -> tuple[Any, np.ndarray, np.ndarray]:
     """Select up to `max_samples` initially-correct test samples for attack eval.
 
-    Returns `(X_sub, y_sub, orig_indices)`.
+    Returns `(X_sub, y_sub, orig_indices)`. Finding the correct samples is set-up, not attacking, so it is
+    not charged to the target's query counter: a test set larger than the budget used to stop PGD after
+    one step and Square before its first.
     """
+    counter = getattr(target, "query_counter", None)
+    before = vars(counter).copy() if counter is not None else {}
     preds = target.predict(X)
+    if counter is not None:
+        vars(counter).update(before)
     correct_idx = np.where(preds == np.asarray(y, dtype=int))[0]
     if len(correct_idx) == 0:
         empty_idx = np.array([], dtype=int)

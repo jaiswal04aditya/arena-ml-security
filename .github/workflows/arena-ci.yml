@@ -26,13 +26,18 @@ jobs:
 
       - name: Run unit tests & lint
         run: |
-          ruff check arena tests
+          ruff check arena tests examples
           pytest
 
       - name: Generate CI demo models and run fast scan on hardened model
         run: |
           python -c "from arena.scanner import make_ci_demo_artifacts; make_ci_demo_artifacts('outputs/ci_demo')"
           arena scan --model outputs/ci_demo/hardened_model.pkl --data outputs/ci_demo/demo_data.csv --fail-on high --out outputs/ci_scan_hardened
+
+      - name: Show the scan summary on the run page
+        if: always()
+        run: |
+          if [ -f outputs/ci_scan_hardened/summary.md ]; then cat outputs/ci_scan_hardened/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Upload SARIF and HTML/PDF report artifacts
         if: always()
